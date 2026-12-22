@@ -1,13 +1,13 @@
-// 38 Skill Cards (2 copies each = 76-card deck) + Pure State Query Helpers
+// 44 Skill Cards (1 copy each = 44-card singleton deck) + Pure State Query Helpers
 import { CONST } from './constants.js';
 
 export const CARD_DEFS = [
-  // 【一、物理玩具与改桌系（13张）】
+  // 【一、物理玩具与改桌系（17张）】
   {
     id: 'ice_table', name: '冰雪大世界', cost: 1, category: 'toy', catLabel: '物理改桌',
     target: 'none', icon: '❄️', requiresFaction: false,
-    shortDesc: '本回合台面结冰极滑 + 抽1牌',
-    fullDesc: '抽1张牌；本回合台呢结冰，滚阻骤降70%，所有球像冰壶一样超远滑行。',
+    shortDesc: '结冰极滑2回合 + 抽1牌',
+    fullDesc: '抽1张牌；台呢结冰极滑，滚阻骤降70%，持续本回合及对手下一回合！',
   },
   {
     id: 'wind_gust', name: '仙气吹一口', cost: 1, category: 'toy', catLabel: '物理玩具',
@@ -24,8 +24,14 @@ export const CARD_DEFS = [
   {
     id: 'shrink_table', name: '缩地成寸', cost: 3, category: 'toy', catLabel: '物理改桌',
     target: 'none', icon: '📐', requiresFaction: false,
-    shortDesc: '球桌缩小22%（3轮）',
-    fullDesc: '有效库边与6袋向内骤缩22%（持续3轮），越界球自动平滑推入新边界。',
+    shortDesc: '球桌缩小22%（3轮 · 抵消斯诺克）',
+    fullDesc: '有效库边与6袋向内骤缩22%（持续3轮），越界球自动平滑推入新边界。若场上存在【丁俊晖的主场】则互相抵消！',
+  },
+  {
+    id: 'snooker_table', name: '丁俊晖的主场', cost: 3, category: 'toy', catLabel: '物理改桌',
+    target: 'none', icon: '🏟️', requiresFaction: false,
+    shortDesc: '斯诺克大球台3轮（与缩地抵消）',
+    fullDesc: '切换为斯诺克大球台（持续3轮）：球与袋口等比微缩、球距拉远、远台极难进袋！若场上存在【缩地成寸】则互相抵消。',
   },
   {
     id: 'portal_pockets', name: '传送球袋', cost: 3, category: 'toy', catLabel: '物理玩具',
@@ -35,15 +41,21 @@ export const CARD_DEFS = [
   },
   {
     id: 'pinball_bumpers', name: '三维弹珠柱', cost: 3, category: 'toy', catLabel: '物理改桌',
-    target: 'none', icon: '🟣', requiresFaction: false,
-    shortDesc: '立2根弹珠柱（5耐久）',
-    fullDesc: '在空位立起2根高弹街机弹珠柱（每根耐撞5次，全场上限3根），球撞上瞬间被强力弹飞！',
+    target: 'pinball_bumpers', icon: '🟣', requiresFaction: false,
+    shortDesc: '手动立2根弹珠柱（5耐久）',
+    fullDesc: '在远离所有袋口/地洞(≥110px)的空位手动点选2处立起高弹街机弹珠柱（各耐撞5次，全场上限3根），球撞上瞬间强力弹飞！',
+  },
+  {
+    id: 'ball_cannon', name: '台球加农炮', cost: 3, category: 'toy', catLabel: '物理玩具',
+    target: 'ball_cannon', icon: '💣', requiresFaction: false,
+    shortDesc: '选彩球高速发射（炮弹不进袋）',
+    fullDesc: '选择台面任意1颗未冻结普通彩球并指定方向高速发射（不耗出杆权）：炮弹球自身撞袋会弹回不进袋，被它撞飞的其他球可正常进袋！',
   },
   {
     id: 'table_sweep', name: '保安大扫除', cost: 3, category: 'toy', catLabel: '拆迁反制',
     target: 'none', icon: '🧹', requiresFaction: false,
     shortDesc: '清场所有机关异常 + 抽牌',
-    fullDesc: '拆光全场所有地洞、高架、传送袋、弹珠柱与缩地/胆小黑8/膨胀/黑洞/冰面（不拆暗谋），每清1项抽1牌（保底1张，上限3张）。',
+    fullDesc: '拆光全场所有地洞、高架、传送袋、弹珠柱与缩地/斯诺克/胆小黑8/大胃袋/黑洞/冰面/定身（不拆暗谋），每清1项抽1牌（保底1张，上限3张）。',
   },
   {
     id: 'super_bounce', name: '弹力球狂欢', cost: 3, category: 'toy', catLabel: '物理狂欢',
@@ -81,6 +93,18 @@ export const CARD_DEFS = [
     shortDesc: '先强吸聚球，再炸散四周',
     fullDesc: '选点生成引力核心：先0.85秒强力吸拢周围265px群球成团，随后轰然星爆高速炸向四周！',
   },
+  {
+    id: 'tornado_sweep', name: '龙卷风过境', cost: 6, category: 'toy', catLabel: '物理大招',
+    target: 'tornado_sweep', icon: '🌪️', requiresFaction: false,
+    shortDesc: '龙卷风游走3秒卷起甩飞群球',
+    fullDesc: '选起点与方向放出狂暴龙卷风：在台面反弹游走3秒，强力卷起沿途群球旋转并猛烈甩飞！',
+  },
+  {
+    id: 'snowball_trio', name: '雪崩三连', cost: 8, category: 'toy', catLabel: '物理大招',
+    target: 'snowball', icon: '☃️', requiresFaction: false,
+    shortDesc: '白球扇形同时放出3颗暴走雪球',
+    fullDesc: '从白球朝选定方向呈±25°扇形一口气放出3颗巨型暴走雪球！雪球互撞弹射越滚越大暴力清场（免洗袋）。',
+  },
 
   // 【二、球数暴走与规则掀桌系（6张）】
   {
@@ -108,7 +132,7 @@ export const CARD_DEFS = [
     fullDesc: '定花色后可用：永久互换你与对手的阵营归属（纯色 ⇄ 花色）。',
   },
   {
-    id: 'wash_hands', name: '金盆洗手', cost: 9, category: 'chaos', catLabel: '终极掀桌',
+    id: 'wash_hands', name: '金盆洗手', cost: 8, category: 'chaos', catLabel: '终极掀桌',
     target: 'none', icon: '🧼', requiresFaction: true,
     shortDesc: '全己球刷敌进赛点 · 补偿对手',
     fullDesc: '定花色且本回合未击球时可用：失去出杆权，全部己球刷成敌球进赛点！送对手自由球+抽2牌+下轮全牌-2费。',
@@ -116,11 +140,11 @@ export const CARD_DEFS = [
   {
     id: 'chaos_lottery', name: '疯癫大乐透', cost: 10, category: 'chaos', catLabel: '神话狂欢',
     target: 'none', icon: '🎰', requiresFaction: false,
-    shortDesc: '随机释放5张不重复卡牌',
-    fullDesc: '10费终极狂欢！从当前合法卡池随机抽取5张不重复卡牌免费释放（自动合法选点，最多含1发物理大招压轴）！',
+    shortDesc: '逐张翻开并释放5张随机牌',
+    fullDesc: '10费终极狂欢！像炉石尤格萨隆一样逐张翻开并免费释放5张不重复随机卡牌（物理大招不限数量，前一张停球再翻下一张）！',
   },
 
-  // 【三、万宁离谱杆法与搞心态系（9张）】
+  // 【三、万宁离谱杆法与搞心态系（11张）】
   {
     id: 'cue_brake', name: '科目二急刹', cost: 1, category: 'cue', catLabel: '母球形态',
     target: 'none', icon: '🛑', requiresFaction: false,
@@ -132,6 +156,18 @@ export const CARD_DEFS = [
     target: 'none', icon: '🦝', requiresFaction: false,
     shortDesc: '偷对手随机1张手牌',
     fullDesc: '对手手牌不为空时可用：直接从对手手中偷走1张随机手牌塞进自己手里！',
+  },
+  {
+    id: 'copy_homework', name: '抄作业', cost: 2, category: 'troll', catLabel: '搞心态',
+    target: 'dynamic', icon: '📋', requiresFaction: false,
+    shortDesc: '免费复制敌方上回合末张明牌',
+    fullDesc: '当对手上回合打出过非暗谋牌（不含大乐透/抄作业）时可用：仅需2费直接复制并释放该张卡牌（需选点则由你自选）！',
+  },
+  {
+    id: 'freeze_balls', name: '定身术', cost: 2, category: 'troll', catLabel: '搞心态',
+    target: 'freeze_balls', icon: '🧊', requiresFaction: true,
+    shortDesc: '冻住≤3敌球1回合（至少留1球）',
+    fullDesc: '定花色且非盲盒期间可用：点选最多3颗敌方彩球冻住至对手下回合结束（至少留1颗未冻敌球），冻球钉死不动且无法进袋！',
   },
   {
     id: 'cue_bowling', name: '巨人保龄球', cost: 3, category: 'cue', catLabel: '母球形态',
@@ -146,16 +182,16 @@ export const CARD_DEFS = [
     fullDesc: '持续2轮：黑8受惊，有球靠近时自动逃跑避袋（双方同入黑8赛点时自动解除且禁打）。',
   },
   {
-    id: 'bloat_enemy', name: '暴食膨胀', cost: 3, category: 'troll', catLabel: '搞心态',
+    id: 'bloat_enemy', name: '良子大胃袋', cost: 3, category: 'troll', catLabel: '搞心态',
     target: 'none', icon: '🎈', requiresFaction: true,
-    shortDesc: '敌球变胖1.4倍卡住袋口',
-    fullDesc: '定花色后可用，持续至对手下回合结束：敌方彩球变胖1.4倍，撞普通袋口/地洞弹回（黑洞仍吸）。',
+    shortDesc: '敌球吃撑1.4倍卡住袋口',
+    fullDesc: '定花色后可用，持续至对手下回合结束：敌方彩球吃成良子大胃袋膨胀1.4倍，撞普通袋口/地洞弹回（黑洞仍吸）。',
   },
   {
-    id: 'cue_shovel', name: '万宁大铁锹', cost: 4, category: 'cue', catLabel: '母球形态',
-    target: 'none', icon: '🪓', requiresFaction: false,
-    shortDesc: '首撞炸开扇形铲飞群球',
-    fullDesc: '本杆白球首撞第一颗球瞬间，沿入射方向炸开宽幅冲击扇形，暴力铲飞前方群球！',
+    id: 'cue_twin', name: '影分身之术', cost: 5, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '👥', requiresFaction: false,
+    shortDesc: '分裂2幻影 · 未进袋各白送1杆',
+    fullDesc: '本杆白球首撞分裂出2颗幻影白球冲撞；停球后未掉袋的幻影留在桌上，当回合各免费追加击打1杆（免洗袋、不算过热、遵守首碰规则）！',
   },
   {
     id: 'cue_magnet', name: '爱的魔力吸', cost: 4, category: 'cue', catLabel: '母球形态',
@@ -164,16 +200,16 @@ export const CARD_DEFS = [
     fullDesc: '本杆白球首撞瞬间引爆0.68秒强磁脉冲，将周围225px内己方彩球与金球强行拉向最近开放球袋！',
   },
   {
-    id: 'cue_twin', name: '影分身之术', cost: 5, category: 'cue', catLabel: '母球形态',
-    target: 'none', icon: '👥', requiresFaction: false,
-    shortDesc: '首撞分裂2颗幻影白球冲撞',
-    fullDesc: '本杆白球首撞瞬间向两侧分裂出2颗幻影白球暴力冲撞群球！幻影白球掉袋消散免洗袋，停球即散。',
+    id: 'cue_shovel', name: '万宁大铁锹', cost: 6, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '🪓', requiresFaction: false,
+    shortDesc: '首撞拍碎≤3己球 + 暴力铲飞',
+    fullDesc: '本杆白球首撞瞬间沿入射方向炸开超强冲击扇形：扇内最多3颗己球当场拍碎算进球，其余群球被猛烈轰飞！',
   },
   {
     id: 'star_laser', name: '歼星激光', cost: 7, category: 'troll', catLabel: '离谱大招',
     target: 'star_laser', icon: '⚡', requiresFaction: true,
-    shortDesc: '激光收割≤4己球 + 炸飞敌球',
-    fullDesc: '定花色后可用：拖出粗激光带，带内最多4颗己球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
+    shortDesc: '白球射细激光·3折反弹收割≤4',
+    fullDesc: '定花色后可用：从白球选方向射出细激光，撞库边反射3次！光束内最多4颗己球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
   },
 
   // 【四、赌场豪赌与公共争夺系（4张）】
@@ -328,8 +364,36 @@ export function findPocketByUid(state, uid) {
   return getAllPockets(state).find(p => p.uid === uid) || null;
 }
 
+export function isSnookerActive(state) {
+  return !!(state && state.snookerTable && state.snookerTable.roundsLeft > 0);
+}
+
+export function getEffectiveBaseBallRadius(state) {
+  return isSnookerActive(state) ? CONST.BALL_R * CONST.SNOOKER_BALL_SCALE : CONST.BALL_R;
+}
+
 export function getPocketCaptureRadius(state, pocket) {
-  return (state && state.blackHolePartyTurn) ? pocket.r * 1.95 : pocket.r;
+  const snookerScale = isSnookerActive(state) ? CONST.SNOOKER_POCKET_SCALE : 1;
+  const base = pocket.r * snookerScale;
+  return (state && state.blackHolePartyTurn) ? base * 1.95 : base;
+}
+
+export function isFrozenBall(state, ball) {
+  if (!ball || !state || !state.frozenBalls || state.frozenBalls.length === 0) return false;
+  return state.frozenBalls.some(f => f.ballId === ball.id);
+}
+
+export function getActiveShooterBall(state) {
+  if (!state) return null;
+  if (state.pendingPhantomCues && state.pendingPhantomCues.length > 0) {
+    return state.pendingPhantomCues[0];
+  }
+  return getCueBall(state);
+}
+
+export function canShootNow(state) {
+  if (!state) return false;
+  return state.shotsRemaining > 0 || (Array.isArray(state.pendingPhantomCues) && state.pendingPhantomCues.length > 0);
 }
 
 export function getBallOwner(state, ball) {

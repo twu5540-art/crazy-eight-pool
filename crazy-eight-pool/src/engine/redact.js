@@ -1,5 +1,5 @@
 // Viewer-specific state redaction (zero private info leak for online & local PvP)
-import { getEightBall, getRemainingOwnBalls, isMaskedBall } from './cards.js';
+import { getEightBall, getRemainingOwnBalls, isFrozenBall, isMaskedBall } from './cards.js';
 
 export function redactStateForViewer(state, viewerSide, opts = {}) {
   const { revealAiTraps = false, hideAllForCurtain = false } = opts;
@@ -22,6 +22,7 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       nextTurnBonusDraw: s.nextTurnBonusDraw,
       nextTurnCardDiscount: s.nextTurnCardDiscount,
       turnCardDiscount: s.turnCardDiscount,
+      prevTurnLastCard: s.prevTurnLastCard || null,
       deckCount: s.deck.length,
       discardCount: s.discard.length,
       handCount: s.hand.length,
@@ -54,6 +55,7 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
         r: b.r,
         pocketed: b.pocketed,
         masked: true,
+        frozen: isFrozenBall(state, b),
         overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
         wx: b.wx || 0,
         wy: b.wy || 0,
@@ -75,6 +77,7 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       r: b.r,
       pocketed: b.pocketed,
       masked: false,
+      frozen: isFrozenBall(state, b),
       overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
       wx: b.wx || 0,
       wy: b.wy || 0,
@@ -105,22 +108,32 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
 
     activeCueCard: state.activeCueCard,
     blackHolePartyTurn: state.blackHolePartyTurn,
-    iceTableTurn: !!state.iceTableTurn,
+    iceTableTurnsLeft: state.iceTableTurnsLeft || 0,
+    iceTableTurn: (state.iceTableTurnsLeft || 0) > 0,
     superBounceTurn: !!state.superBounceTurn,
     loanSharkDebts: state.loanSharkDebts.map(d => ({ cleared: d.cleared })),
     callPocketBet: state.callPocketBet ? { ...state.callPocketBet } : null,
-    snowball: state.snowball ? { ...state.snowball } : null,
+    snowballs: (state.snowballs || []).map(sb => ({ ...sb })),
+    tornado: state.tornado ? { ...state.tornado } : null,
+    cannonBallId: state.cannonBallId != null ? state.cannonBallId : null,
     phantomCues: (state.phantomCues || []).map(pc => ({ ...pc })),
+    pendingPhantomCues: (state.pendingPhantomCues || []).map(pc => ({ ...pc })),
+    activePhantomShooter: state.activePhantomShooter ? { ...state.activePhantomShooter } : null,
     gravityWell: state.gravityWell ? { ...state.gravityWell } : null,
     tableQuake: state.tableQuake ? { ...state.tableQuake } : null,
+    lotteryQueue: state.lotteryQueue
+      ? { stepIndex: state.lotteryQueue.stepIndex, stepsRemaining: state.lotteryQueue.stepsRemaining, subSimMode: state.lotteryQueue.subSimMode }
+      : null,
 
     shrink: state.shrink ? { ...state.shrink } : null,
+    snookerTable: state.snookerTable ? { ...state.snookerTable } : null,
     moleHoles: state.moleHoles.map(h => ({ ...h })),
     overpasses: state.overpasses.map(o => ({ ...o })),
     portals: state.portals.map(p => ({ ...p })),
     bumpers: (state.bumpers || []).map(bp => ({ ...bp })),
     timidEight: state.timidEight ? { ...state.timidEight } : null,
     bloatDebuff: state.bloatDebuff ? { ...state.bloatDebuff } : null,
+    frozenBalls: (state.frozenBalls || []).map(f => ({ ...f })),
     blindBox: state.blindBox ? { turnsLeft: state.blindBox.turnsLeft } : null,
     tableModifiers: (state.tableModifiers || []).map(m => ({ ...m })),
 

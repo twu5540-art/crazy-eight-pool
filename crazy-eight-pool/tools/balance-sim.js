@@ -170,7 +170,7 @@ const costBuckets = {};
 for (const c of CARD_DEFS) {
   costBuckets[c.cost] = (costBuckets[c.cost] || 0) + 1;
 }
-console.log('\n[1] 卡池费率分布 (共 ' + CARD_DEFS.length + ' 种 / ' + CARD_DEFS.length * 2 + ' 张):');
+console.log('\n[1] 卡池费率分布 (共 ' + CARD_DEFS.length + ' 种 / ' + CARD_DEFS.length + ' 张单张牌库):');
 for (let cost = 0; cost <= 10; cost++) {
   const n = costBuckets[cost] || 0;
   const bar = '█'.repeat(n * 2) || '· (空档)';

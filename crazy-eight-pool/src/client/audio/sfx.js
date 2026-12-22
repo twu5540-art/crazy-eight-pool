@@ -255,6 +255,52 @@ export function createSfx() {
       });
     },
 
+    playShatter() {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      [1280, 920, 1650, 640].forEach((f, i) => {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + i * 0.022);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.45, now + i * 0.022 + 0.09);
+        gain.gain.setValueAtTime(0.18, now + i * 0.022);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.022 + 0.1);
+        osc.connect(gain).connect(c.destination);
+        osc.start(now + i * 0.022); osc.stop(now + i * 0.022 + 0.11);
+      });
+    },
+
+    playTornado() {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.28);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.55);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(gain).connect(c.destination);
+      osc.start(now); osc.stop(now + 0.6);
+    },
+
+    playFreeze() {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      [1180, 1560, 2090].forEach((f, i) => {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, now + i * 0.04);
+        gain.gain.setValueAtTime(0.14, now + i * 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.04 + 0.18);
+        osc.connect(gain).connect(c.destination);
+        osc.start(now + i * 0.04); osc.stop(now + i * 0.04 + 0.19);
+      });
+    },
+
     playByName(name) {
       if (!name) return;
       const map = {
@@ -266,6 +312,10 @@ export function createSfx() {
         trap: () => this.playTrap(),
         card: () => this.playCard(),
         shield: () => this.playShieldBounce(),
+        snowball: () => this.playSnowball(),
+        shatter: () => this.playShatter(),
+        tornado: () => this.playTornado(),
+        freeze: () => this.playFreeze(),
       };
       if (map[name]) map[name]();
     },

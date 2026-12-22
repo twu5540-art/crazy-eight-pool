@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONST, EMOTES } from '../src/engine/constants.js';
-import { CARD_DEFS, getAllPockets, getCueBall, getEightBall, getGoldBall, getPlayBounds, getStandardPockets, isMatchPoint, isOpenTable } from '../src/engine/cards.js';
+import { CARD_DEFS, CARD_MAP, getAllPockets, getCueBall, getEightBall, getGoldBall, getPlayBounds, getStandardPockets, isMatchPoint, isOpenTable } from '../src/engine/cards.js';
 import { computeSafeEjectVector, isLegalCircleSpot } from '../src/engine/helpers.js';
 import { applyCommand, createGame, forfeitGame, getCardPlayBlockReason, runSimulationToRest, stepSimulationTick } from '../src/engine/engine.js';
 import { redactStateForViewer } from '../src/engine/redact.js';
@@ -211,22 +211,28 @@ test('5. Portal & Weld Safe Eject NEVER snipes directly toward any opposite pock
   }
 });
 
-test('6. Big Shovel triggers ONCE at first impact point along pre-collision direction', () => {
+test('6. Big Shovel (6-cost) shatters <=3 own balls as legal pots & violently blasts remaining balls', () => {
   const { state } = createGame({ mode: 'pvp', seed: 55 });
   readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
   state.sides.p1.mana = 10;
   state.sides.p1.hand = ['cue_shovel'];
-  clearTableExcept(state, [0, 1, 2, 3]);
+  clearTableExcept(state, [0, 1, 2, 3, 4, 9, 8]);
 
   const cue = getCueBall(state);
   const b1 = state.balls.find(b => b.id === 1);
   const b2 = state.balls.find(b => b.id === 2);
   const b3 = state.balls.find(b => b.id === 3);
+  const b4 = state.balls.find(b => b.id === 4);
+  const b9 = state.balls.find(b => b.id === 9);
 
   cue.x = 260; cue.y = 280;
   b1.x = 420; b1.y = 280;
-  b2.x = 500; b2.y = 240;
-  b3.x = 500; b3.y = 320;
+  b2.x = 480; b2.y = 240;
+  b3.x = 480; b3.y = 320;
+  b4.x = 530; b4.y = 280; // 4th own ball should NOT be shattered (cap = 3), should be blasted!
+  b9.x = 520; b9.y = 250; // Enemy ball should NOT be shattered, should be violently blasted!
 
   let res = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
   assert.equal(res.ok, true);
@@ -236,9 +242,10 @@ test('6. Big Shovel triggers ONCE at first impact point along pre-collision dire
 
   const blasts = sim.events.filter(e => e.type === 'shovel_blast');
   assert.equal(blasts.length, 1, 'Shovel fan must trigger exactly once at first impact');
-  assert.ok(blasts[0].hitCount >= 3, `Shovel fan should blast b1, b2, b3 (got ${blasts[0].hitCount})`);
-  assert.ok(b2.pocketed || Math.hypot(b2.x - 500, b2.y - 240) > 120, 'b2 inside forward cone should be violently blasted');
-  assert.ok(b3.pocketed || Math.hypot(b3.x - 500, b3.y - 320) > 120, 'b3 inside forward cone should be violently blasted');
+  assert.equal(blasts[0].shatteredCount, 3, 'Should shatter at most 3 own balls');
+  assert.ok(b1.pocketed && b2.pocketed && b3.pocketed, 'Nearest 3 own balls must be shattered as pots');
+  assert.ok(b9.pocketed || Math.hypot(b9.x - 520, b9.y - 250) > 150, 'Enemy ball in fan must be violently blasted');
+  assert.equal(state.shotsRemaining, 1, 'Shattering own balls counts as pocketing and refunds shot');
 });
 
 test('7. Neutral Golden Ball (1 cost) rejects pocket-camping & awards +3 mana +2 cards on pocket', () => {
@@ -586,7 +593,7 @@ test('16. M3 Low-Cost Cards: Cue Brake, Ice Table, Wind Gust & Pickpocket (incl.
   const bIce = s2.balls.find(b => b.id === 1);
   bIce.x = 500; bIce.y = 280;
   assert.equal(applyCommand(s2, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
-  assert.equal(s2.iceTableTurn, true);
+  assert.equal(s2.iceTableTurnsLeft, 2, 'Ice Table should last 2 turns (caster turn + opponent turn)');
   const gustIdx = s2.sides.p1.hand.indexOf('wind_gust');
   assert.equal(applyCommand(s2, { type: 'play_card', side: 'p1', handIndex: gustIdx, payload: { x: 470, y: 280 } }).ok, true);
   runSimulationToRest(s2);
@@ -621,12 +628,23 @@ test('17. M3 Terrain & Chaos: Pinball Bumpers, Table Sweep (preserves secrets) &
   state.timidEight = { owner: 'p2', roundsLeft: 2 };
 
   // First pinball_bumpers gets countered by opponent's secret_counter; re-add a fresh secret to test table_sweep preserves it
-  applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
+  const validSpots = [{ x: 420, y: 240 }, { x: 600, y: 310 }];
+  applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { spots: validSpots } });
   assert.equal(state.bumpers.length, 0);
   state.sides.p2.traps.push({ id: 'secret_weld', owner: 'p2' });
 
-  // Cast pinball_bumpers -> spawns 2 bumpers, legal spot check avoids overlapping them
-  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  // Reject pinball bumper too close to pocket (<110px)
+  const p0 = getStandardPockets(state)[0];
+  const badBump = applyCommand(state, {
+    type: 'play_card',
+    side: 'p1',
+    handIndex: 0,
+    payload: { spots: [{ x: p0.x + 55, y: p0.y + 55 }, { x: 600, y: 310 }] },
+  });
+  assert.equal(badBump.ok, false, 'Must reject bumper placed within 110px of a pocket');
+
+  // Cast pinball_bumpers manually -> spawns 2 bumpers, legal spot check avoids overlapping them
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { spots: validSpots } }).ok, true);
   assert.equal(state.bumpers.length, 2);
   const bp0 = state.bumpers[0];
   assert.equal(isLegalCircleSpot(state, bp0.x, bp0.y, CONST.BALL_R), false, 'Cannot place ball on top of a bumper');
@@ -705,11 +723,9 @@ test('18. M3 Twin Shadow Clones (x2), Magnet Pulse, Table Quake & Gravity Well',
   assert.ok(simGw.events.some(e => e.type === 'gravity_burst'), 'Gravity Well must trigger implosion burst');
 });
 
-test('19. 10-Cost Chaos Lottery casts 5 unique legal effects cleanly across seeds & EMOTES updated', () => {
-  assert.equal(CARD_DEFS.length, 38, 'M3 card pool must have exactly 38 unique cards');
+test('19. 10-Cost Chaos Lottery resolves 5 unique cards SEQUENTIALLY (Hearthstone style) across seeds', () => {
+  assert.equal(CARD_DEFS.length, 44, 'M4 card pool must have exactly 44 unique cards');
   assert.equal(EMOTES.length, 8, 'EMOTES must include 8 DaSima quick lines');
-  assert.ok(EMOTES.some(e => e.label.includes('肉蛋葱鸡')));
-  assert.ok(EMOTES.some(e => e.label.includes('蒙的')));
 
   for (let seed = 950; seed < 962; seed++) {
     const { state } = createGame({ mode: 'pvp', seed });
@@ -721,15 +737,18 @@ test('19. 10-Cost Chaos Lottery casts 5 unique legal effects cleanly across seed
 
     const res = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
     assert.equal(res.ok, true);
-    const playEv = res.events.find(e => e.type === 'card_played');
-    assert.ok(playEv && playEv.subtitle.includes('开奖：'), 'Chaos Lottery splash must list rolled card names');
-    const rolled = playEv.subtitle.replace('开奖：', '').split(' · ');
-    assert.equal(rolled.length, 5, `Expected 5 rolled cards, got ${rolled.length} (seed ${seed})`);
-    assert.equal(new Set(rolled).size, 5, 'All 5 rolled lottery cards must be unique');
+    assert.equal(state.phase, 'simulating', 'Chaos Lottery must enter sequential lottery simMode');
+    assert.equal(state.simMode, 'lottery');
 
-    if (state.phase === 'simulating') {
-      runSimulationToRest(state, 1000);
+    const sim = runSimulationToRest(state, 4500);
+    const steps = sim.events.filter(e => e.type === 'lottery_step');
+    if (state.phase !== 'gameover') {
+      assert.equal(steps.length, 5, `Expected 5 sequential lottery_step events, got ${steps.length} (seed ${seed})`);
+    } else {
+      assert.ok(steps.length >= 1 && steps.length <= 5, 'Early gameover cancels remaining lottery cards');
     }
+    const titles = steps.map(s => s.cardId || s.title);
+    assert.equal(new Set(titles).size, steps.length, 'Sequential lottery cards must be unique');
     assert.ok(state.phase === 'aiming' || state.phase === 'placing' || state.phase === 'gameover');
   }
 });
@@ -762,4 +781,191 @@ test('20. Pre-shot non-cue skill triggering Black 8 Shield unlocks end_turn (zer
   assert.equal(endRes.ok, true, 'end_turn must succeed after pre-shot Black 8 Shield foul');
   assert.equal(state.turn, 'p2');
   assert.equal(state.ballInHand, true);
+});
+
+test('21. M4 Pacing: Singleton 44-card deck, Start Mana 4, Comeback Bonus & 2-turn Ice Table', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1001 });
+  // Singleton 44-card deck: hand (5 after turn-1 draw) + deck = 44 unique cards
+  const allP1Cards = [...state.sides.p1.hand, ...state.sides.p1.deck];
+  assert.equal(allP1Cards.length, 44, 'Singleton deck total must equal 44');
+  assert.equal(new Set(allP1Cards).size, 44, 'Every card in singleton deck must be unique');
+  assert.equal(state.sides.p1.mana, 4, 'Starting mana must be 4');
+
+  // Ice table lasts caster turn + opponent turn
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.hand = ['ice_table'];
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.iceTableTurnsLeft, 2);
+
+  // Set P2 trailing by 4 balls (P1 has 2 own balls, P2 has 6 own balls) -> P2 triggers comeback bonus!
+  clearTableExcept(state, [0, 1, 2, 8, 9, 10, 11, 12, 13, 14]);
+  state.shotsTakenThisTurn = 1;
+  state.shotsRemaining = 0;
+  const p2HandBefore = state.sides.p2.hand.length;
+  const endP1 = applyCommand(state, { type: 'end_turn', side: 'p1' });
+  assert.equal(endP1.ok, true);
+  assert.equal(state.turn, 'p2');
+  assert.equal(state.iceTableTurnsLeft, 1, 'Ice Table must persist through opponent turn');
+  assert.equal(state.sides.p2.mana, 5, 'P2 should get 4 base + 1 comeback mana = 5');
+  assert.equal(state.sides.p2.hand.length, Math.min(CONST.HAND_LIMIT, p2HandBefore + 2), 'P2 should draw 1 base + 1 comeback card');
+
+  // After P2 ends turn, Ice Table melts back to 0
+  state.shotsTakenThisTurn = 1;
+  state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p2' });
+  assert.equal(state.iceTableTurnsLeft, 0, 'Ice Table must melt after 2 turns');
+});
+
+test('22. M4 Shadow Clone surviving phantoms grant free shots (no overheat, no scratch, enforces first-hit)', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1002 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['cue_twin'];
+  clearTableExcept(state, [0, 1, 2, 9, 8]);
+
+  const cue = getCueBall(state);
+  const b1 = state.balls.find(b => b.id === 1);
+  const b2 = state.balls.find(b => b.id === 2);
+  const b9 = state.balls.find(b => b.id === 9);
+  cue.x = 340; cue.y = 280;
+  b1.x = 460; b1.y = 280;
+  b2.x = 760; b2.y = 200;
+  b9.x = 760; b9.y = 360;
+
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.45 });
+  runSimulationToRest(state);
+
+  assert.ok(state.pendingPhantomCues.length >= 1, 'Surviving phantom clones must stay on table as free bonus shots');
+  const shotsTakenBefore = state.shotsTakenThisTurn;
+  const shotsRemBefore = state.shotsRemaining;
+  const phantom0 = state.pendingPhantomCues[0];
+  // Shoot phantom0 straight into own ball b2 (legal hit!)
+  const angToOwn = Math.atan2(b2.y - phantom0.y, b2.x - phantom0.x);
+  const pRes = applyCommand(state, { type: 'shoot', side: 'p1', angle: angToOwn, power: 0.55 });
+  assert.equal(pRes.ok, true, 'Must allow shooting pending phantom even when shotsRemaining is 0');
+  runSimulationToRest(state);
+  assert.equal(state.shotsTakenThisTurn, shotsTakenBefore, 'Phantom shot must NOT increment shotsTakenThisTurn/overheat');
+  assert.equal(state.shotsRemaining, shotsRemBefore, 'Phantom shot must NOT change real cue shotsRemaining');
+
+  // If a second phantom survived, deliberately miss everything -> first-hit foul clears remaining phantoms!
+  if (state.pendingPhantomCues.length > 0) {
+    state.pendingPhantomCues[0].x = 200;
+    state.pendingPhantomCues[0].y = 140;
+    const foulShot = applyCommand(state, { type: 'shoot', side: 'p1', angle: Math.PI, power: 0.15 });
+    assert.equal(foulShot.ok, true);
+    runSimulationToRest(state);
+    assert.equal(state.pendingFreeBallForOpponent, true, 'Phantom missing all balls must commit standard first-hit foul');
+    assert.equal(state.pendingPhantomCues.length, 0, 'Foul must clear any remaining phantoms');
+  }
+});
+
+test('23. M4 Bouncing Thin Star Laser (3 reflections from cue) + Snooker Table mutual cancel', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1003 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['star_laser', 'snooker_table', 'shrink_table'];
+
+  const cue = getCueBall(state);
+  cue.x = 300; cue.y = 280;
+  const res = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 120, dirY: 45 } });
+  assert.equal(res.ok, true);
+  const vfxEv = res.events.find(e => e.type === 'vfx_star_laser');
+  assert.ok(vfxEv && Array.isArray(vfxEv.segments) && vfxEv.segments.length === 4, 'Laser must emit 4 segments (3 cushion bounces)');
+  if (state.phase === 'simulating') runSimulationToRest(state);
+
+  // Snooker table shrinks ball radii & cancels Shrink Table!
+  state.sides.p1.mana = 10;
+  const normalR = cue.r;
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.ok(state.snookerTable && state.snookerTable.roundsLeft === 3);
+  assert.ok(cue.r < normalR * 0.9, 'Snooker table must scale down ball radius');
+
+  // Playing Shrink Table cancels Snooker Table back to normal!
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.snookerTable, null, 'Shrink Table must cancel Snooker Table');
+  assert.equal(state.shrink, null, 'Mutual cancel leaves standard table');
+  assert.ok(Math.abs(cue.r - CONST.BALL_R) < 0.1, 'Ball radius restored to standard');
+});
+
+test('24. M4 New Cards: Freeze Balls (keep >=1), Ball Cannon (projectile never pots), Copy Homework, Tornado, Snowball Trio', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1004 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 2, 9, 10, 8]);
+
+  // A. Freeze Balls: opponent has 2 balls (9, 10) -> freezing 2 must fail, freezing 1 succeeds & stays immovable!
+  state.sides.p1.hand = ['freeze_balls'];
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { ballIds: [9, 10] } }).ok,
+    false,
+    'Must leave at least 1 unfrozen enemy ball'
+  );
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { ballIds: [9] } }).ok,
+    true
+  );
+  const b9 = state.balls.find(b => b.id === 9);
+  const b9x = b9.x;
+  const b9y = b9.y;
+
+  // B. Ball Cannon: launch ball #1 straight at top-right pocket -> projectile bounces out & NEVER pots!
+  const p2 = getStandardPockets(state)[2];
+  const b1 = state.balls.find(b => b.id === 1);
+  b1.x = p2.x - 75;
+  b1.y = p2.y + 75;
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['ball_cannon'];
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { ballId: 1, dirX: p2.x - b1.x, dirY: p2.y - b1.y } }).ok,
+    true
+  );
+  const cannonSim = runSimulationToRest(state);
+  assert.equal(b1.pocketed, false, 'Ball Cannon projectile itself must NEVER pocket');
+  assert.ok(cannonSim.events.some(e => e.type === 'oversized_bounce' && e.label === '炮弹不进袋!'));
+  assert.equal(b9.x, b9x);
+  assert.equal(b9.y, b9y);
+
+  // C. Snowball Trio launches 3 active snowballs simultaneously
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['snowball_trio'];
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 100, dirY: 0 } }).ok, true);
+  assert.equal(state.snowballs.length, 3, 'Snowball Trio must spawn 3 snowballs');
+  runSimulationToRest(state);
+
+  // D. Tornado Sweep runs & ends cleanly
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['tornado_sweep'];
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { x: 400, y: 280, dirX: 100, dirY: 20 } }).ok, true);
+  const tnSim = runSimulationToRest(state);
+  assert.ok(tnSim.events.some(e => e.type === 'tornado_end'));
+
+  // E. Copy Homework copies opponent's prevTurnLastCard cleanly!
+  state.shotsTakenThisTurn = 1;
+  state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p1' });
+  assert.equal(state.sides.p1.prevTurnLastCard, 'tornado_sweep', 'P1 last non-secret card must be recorded');
+  state.sides.p2.mana = 10;
+  state.sides.p2.hand = ['copy_homework'];
+  const copyRes = applyCommand(state, {
+    type: 'play_card',
+    side: 'p2',
+    handIndex: 0,
+    payload: { x: 500, y: 280, dirX: -100, dirY: 0 },
+  });
+  assert.equal(copyRes.ok, true, 'P2 Copy Homework should copy P1 Tornado Sweep for 2 mana');
+  runSimulationToRest(state);
+
+  // F. Rename & Cost checks: 良子大胃袋 & 金盆洗手 8 cost & 万宁大铁锹 6 cost
+  assert.equal(CARD_MAP.bloat_enemy.name, '良子大胃袋');
+  assert.equal(CARD_MAP.wash_hands.cost, 8);
+  assert.equal(CARD_MAP.cue_shovel.cost, 6);
 });

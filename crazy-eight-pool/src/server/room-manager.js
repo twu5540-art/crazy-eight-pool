@@ -33,6 +33,10 @@ const STRUCTURAL_EVENT_TYPES = new Set([
   'bumper_hit',
   'twin_spawn',
   'phantom_vanish',
+  'phantom_shot_ready',
+  'shovel_shatter',
+  'tornado_end',
+  'lottery_step',
   'gravity_burst',
   'game_over',
   'sim_finished',
@@ -234,7 +238,7 @@ export function createRoomManager(options = {}) {
     const preHsSec = computeHitstopSeconds(preEvents, true);
     let midHsSec = 0;
     let totalTicks = 0;
-    const maxTicks = 1100;
+    const maxTicks = room.state.simMode === 'lottery' ? 4500 : 1100;
 
     while (room.state.phase === 'simulating' && totalTicks < maxTicks) {
       totalTicks++;
@@ -254,7 +258,7 @@ export function createRoomManager(options = {}) {
         frames.push(encodeReplayKeyframe(room.state, totalTicks, prevSnap, true));
       } else if (settled || totalTicks % 2 === 0) {
         const kf = encodeReplayKeyframe(room.state, totalTicks, prevSnap, false);
-        if (settled || kf.b.length > 0 || kf.sb || kf.pc || kf.gw || kf.tq) {
+        if (settled || kf.b.length > 0 || kf.sb || kf.pc || kf.ap || kf.tn || kf.gw || kf.tq) {
           frames.push(kf);
         }
       }

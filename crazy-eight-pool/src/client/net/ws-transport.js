@@ -142,11 +142,17 @@ export function createWsTransport({
         }
       }
       const sb = Array.isArray(raw.sb)
-        ? { active: true, x: raw.sb[0] / 10, y: raw.sb[1] / 10, r: raw.sb[2] / 10, rot: raw.sb[3] / 100 }
-        : null;
+        ? raw.sb.map(r => ({ id: r[0], active: true, x: r[1] / 10, y: r[2] / 10, r: r[3] / 10, rot: r[4] / 100 }))
+        : [];
       const pc = Array.isArray(raw.pc)
         ? raw.pc.map(r => ({ id: r[0], x: r[1] / 10, y: r[2] / 10, r: r[3] / 10 }))
         : [];
+      const ap = Array.isArray(raw.ap)
+        ? { id: raw.ap[0], x: raw.ap[1] / 10, y: raw.ap[2] / 10, r: raw.ap[3] / 10, dead: false }
+        : null;
+      const tn = Array.isArray(raw.tn)
+        ? { active: true, x: raw.tn[0] / 10, y: raw.tn[1] / 10, r: raw.tn[2] / 10, spinPhase: raw.tn[3] / 100 }
+        : null;
       const gw = Array.isArray(raw.gw)
         ? { active: true, x: raw.gw[0] / 10, y: raw.gw[1] / 10, timeLeft: raw.gw[2] / 100, maxTime: raw.gw[3] / 100 }
         : null;
@@ -155,6 +161,8 @@ export function createWsTransport({
         balls: new Map(rollingBalls),
         sb,
         pc,
+        ap,
+        tn,
         gw,
         tq: !!raw.tq,
       });
@@ -169,17 +177,24 @@ export function createWsTransport({
     stateView.overpasses = patch.overpasses;
     stateView.portals = patch.portals;
     stateView.bumpers = patch.bumpers;
-    stateView.snowball = patch.snowball;
-    stateView.phantomCues = patch.phantomCues;
+    stateView.snowballs = patch.snowballs || [];
+    stateView.tornado = patch.tornado || null;
+    stateView.cannonBallId = patch.cannonBallId != null ? patch.cannonBallId : null;
+    stateView.phantomCues = patch.phantomCues || [];
+    stateView.pendingPhantomCues = patch.pendingPhantomCues || [];
+    stateView.activePhantomShooter = patch.activePhantomShooter || null;
     stateView.gravityWell = patch.gravityWell;
     stateView.tableQuake = patch.tableQuake;
     stateView.activeCueCard = patch.activeCueCard;
     stateView.blackHolePartyTurn = patch.blackHolePartyTurn;
+    stateView.iceTableTurnsLeft = patch.iceTableTurnsLeft || 0;
     stateView.iceTableTurn = patch.iceTableTurn;
     stateView.superBounceTurn = patch.superBounceTurn;
     stateView.shrink = patch.shrink;
+    stateView.snookerTable = patch.snookerTable || null;
     stateView.timidEight = patch.timidEight;
     stateView.bloatDebuff = patch.bloatDebuff;
+    stateView.frozenBalls = patch.frozenBalls || [];
     stateView.blindBox = patch.blindBox;
     if (patch.sides) {
       if (patch.sides.p1 && stateView.sides.p1) Object.assign(stateView.sides.p1, patch.sides.p1);
@@ -248,18 +263,24 @@ export function createWsTransport({
       }
     }
 
-    if (fA.sb && fB.sb) {
-      stateView.snowball = {
-        active: true,
-        x: fA.sb.x + (fB.sb.x - fA.sb.x) * alpha,
-        y: fA.sb.y + (fB.sb.y - fA.sb.y) * alpha,
-        r: fA.sb.r + (fB.sb.r - fA.sb.r) * alpha,
-        rot: fA.sb.rot + (fB.sb.rot - fA.sb.rot) * alpha,
-      };
-    } else if (fB.sb || fA.sb) {
-      stateView.snowball = fB.sb || fA.sb;
+    if (fB.sb && fB.sb.length > 0) {
+      const aMap = new Map((fA.sb || []).map(s => [s.id, s]));
+      stateView.snowballs = fB.sb.map((bs) => {
+        const as = aMap.get(bs.id);
+        if (!as) return { ...bs };
+        return {
+          id: bs.id,
+          active: true,
+          x: as.x + (bs.x - as.x) * alpha,
+          y: as.y + (bs.y - as.y) * alpha,
+          r: as.r + (bs.r - as.r) * alpha,
+          rot: as.rot + (bs.rot - as.rot) * alpha,
+        };
+      });
+    } else if (fA.sb && fA.sb.length > 0 && alpha < 0.5) {
+      stateView.snowballs = fA.sb.map(s => ({ ...s }));
     } else {
-      stateView.snowball = null;
+      stateView.snowballs = [];
     }
 
     if (fB.pc && fB.pc.length > 0) {
@@ -273,6 +294,34 @@ export function createWsTransport({
       stateView.phantomCues = fA.pc.map(p => ({ ...p }));
     } else {
       stateView.phantomCues = [];
+    }
+
+    if (fA.ap && fB.ap && fA.ap.id === fB.ap.id) {
+      stateView.activePhantomShooter = {
+        id: fB.ap.id,
+        x: fA.ap.x + (fB.ap.x - fA.ap.x) * alpha,
+        y: fA.ap.y + (fB.ap.y - fA.ap.y) * alpha,
+        r: fB.ap.r,
+        dead: false,
+      };
+    } else if (fB.ap || fA.ap) {
+      stateView.activePhantomShooter = fB.ap || fA.ap;
+    } else {
+      stateView.activePhantomShooter = null;
+    }
+
+    if (fA.tn && fB.tn) {
+      stateView.tornado = {
+        active: true,
+        x: fA.tn.x + (fB.tn.x - fA.tn.x) * alpha,
+        y: fA.tn.y + (fB.tn.y - fA.tn.y) * alpha,
+        r: fB.tn.r,
+        spinPhase: fA.tn.spinPhase + (fB.tn.spinPhase - fA.tn.spinPhase) * alpha,
+      };
+    } else if (fB.tn || fA.tn) {
+      stateView.tornado = fB.tn || fA.tn;
+    } else {
+      stateView.tornado = null;
     }
 
     if (fA.gw && fB.gw) {
@@ -667,18 +716,24 @@ export function createWsTransport({
       }
     }
 
-    if (fA.sb && fB.sb) {
-      stateView.snowball = {
-        active: true,
-        x: fA.sb.x + (fB.sb.x - fA.sb.x) * alpha,
-        y: fA.sb.y + (fB.sb.y - fA.sb.y) * alpha,
-        r: fA.sb.r + (fB.sb.r - fA.sb.r) * alpha,
-        rot: fA.sb.rot + (fB.sb.rot - fA.sb.rot) * alpha,
-      };
-    } else if (fB.sb || fA.sb) {
-      stateView.snowball = fB.sb || fA.sb;
+    if (fB.sb && fB.sb.length > 0) {
+      const aMap = new Map((fA.sb || []).map(s => [s.id, s]));
+      stateView.snowballs = fB.sb.map((bs) => {
+        const as = aMap.get(bs.id);
+        if (!as) return { ...bs };
+        return {
+          id: bs.id,
+          active: true,
+          x: as.x + (bs.x - as.x) * alpha,
+          y: as.y + (bs.y - as.y) * alpha,
+          r: as.r + (bs.r - as.r) * alpha,
+          rot: as.rot + (bs.rot - as.rot) * alpha,
+        };
+      });
+    } else if (fA.sb && fA.sb.length > 0 && alpha < 0.5) {
+      stateView.snowballs = fA.sb.map(s => ({ ...s }));
     } else {
-      stateView.snowball = null;
+      stateView.snowballs = [];
     }
 
     // Interpolate shadow-clone phantom cue balls
@@ -698,6 +753,34 @@ export function createWsTransport({
       stateView.phantomCues = fA.pc.map(p => ({ ...p }));
     } else {
       stateView.phantomCues = [];
+    }
+
+    if (fA.ap && fB.ap && fA.ap.id === fB.ap.id) {
+      stateView.activePhantomShooter = {
+        id: fB.ap.id,
+        x: fA.ap.x + (fB.ap.x - fA.ap.x) * alpha,
+        y: fA.ap.y + (fB.ap.y - fA.ap.y) * alpha,
+        r: fB.ap.r,
+        dead: false,
+      };
+    } else if (fB.ap || fA.ap) {
+      stateView.activePhantomShooter = fB.ap || fA.ap;
+    } else {
+      stateView.activePhantomShooter = null;
+    }
+
+    if (fA.tn && fB.tn) {
+      stateView.tornado = {
+        active: true,
+        x: fA.tn.x + (fB.tn.x - fA.tn.x) * alpha,
+        y: fA.tn.y + (fB.tn.y - fA.tn.y) * alpha,
+        r: fB.tn.r,
+        spinPhase: fA.tn.spinPhase + (fB.tn.spinPhase - fA.tn.spinPhase) * alpha,
+      };
+    } else if (fB.tn || fA.tn) {
+      stateView.tornado = fB.tn || fA.tn;
+    } else {
+      stateView.tornado = null;
     }
 
     // Interpolate Gravity Well countdown
@@ -728,8 +811,10 @@ export function createWsTransport({
       ball.wz = d.wz;
       ball.overpassRide = d.overpassRide ? (ball.overpassRide || { active: true }) : null;
     }
-    stateView.snowball = frame.sb ? { ...frame.sb } : null;
+    stateView.snowballs = (frame.sb || []).map(s => ({ ...s }));
     stateView.phantomCues = (frame.pc || []).map(p => ({ ...p }));
+    stateView.activePhantomShooter = frame.ap ? { ...frame.ap } : null;
+    stateView.tornado = frame.tn ? { ...frame.tn } : null;
     stateView.gravityWell = frame.gw ? { ...frame.gw } : null;
   }
 

@@ -4,16 +4,23 @@ import { CONST, EMOTES, HITSTOP_DURATIONS } from '../engine/constants.js';
 import {
   CARD_DEFS,
   CARD_MAP,
+  canShootNow,
   factionLabel,
   getActiveBallCount,
+  getActiveShooterBall,
   getAllPockets,
+  getBallOwner,
   getCueBall,
+  getEffectiveBaseBallRadius,
   getEffectiveCardCost,
   getOpponent,
   getPlayBounds,
   getPocketCaptureRadius,
+  getRemainingOwnBalls,
   getRemainingOwnCount,
+  isFrozenBall,
   isOpenTable,
+  isSnookerActive,
   sideLabel,
 } from '../engine/cards.js';
 import { canEndTurnNow, getCardPlayBlockReason } from '../engine/engine.js';
@@ -224,7 +231,7 @@ const qqControls = createQQControls({
   elevLabelEl: document.getElementById('qqElevLabel'),
   powerLabelEl: document.getElementById('qqPowerLabel'),
   resetSpinBtn: document.getElementById('qqResetBtn'),
-  getCueBall: () => (latestView ? getCueBall(latestView) : null),
+  getCueBall: () => (latestView ? getActiveShooterBall(latestView) : null),
   canAimNow: () =>
     !!(
       latestView &&
@@ -232,7 +239,7 @@ const qqControls = createQQControls({
       !latestView.privacyCurtain &&
       activeTransport.isHumanTurn() &&
       latestView.phase === 'aiming' &&
-      latestView.shotsRemaining > 0 &&
+      canShootNow(latestView) &&
       !presentationQueue.isBusy()
     ),
   onShoot(payload) {
@@ -269,9 +276,14 @@ function runVisualEventNow(ev) {
       break;
     case 'shovel_blast':
       sfx.playExplosion();
-      renderer.addShake(12);
+      renderer.addShake(16);
       renderer.spawnShovelFan(ev.x, ev.y, ev.ux, ev.uy, ev.reach, ev.halfAngle);
-      renderer.spawnSparks(ev.x, ev.y, '#fde047', 26);
+      renderer.spawnSparks(ev.x, ev.y, '#fde047', 34);
+      break;
+    case 'shovel_shatter':
+      sfx.playShatter();
+      renderer.addShake(11);
+      renderer.spawnShatter(ev.x, ev.y, ev.color || '#fbbf24');
       break;
     case 'portal_teleport':
       sfx.playPortal();
@@ -317,7 +329,11 @@ function runVisualEventNow(ev) {
     case 'vfx_star_laser':
       sfx.playLaser();
       renderer.addShake(15);
-      renderer.spawnLaser(ev.x1, ev.y1, ev.x2, ev.y2, ev.color);
+      if (ev.segments && ev.segments.length > 0) {
+        renderer.spawnBouncingLaser(ev.segments, ev.color);
+      } else {
+        renderer.spawnLaser(ev.x1, ev.y1, ev.x2, ev.y2, ev.color);
+      }
       break;
     case 'vfx_ring':
       if (ev.sfx) sfx.playByName(ev.sfx);
@@ -403,6 +419,31 @@ function runVisualEventNow(ev) {
       renderer.addShake(8);
       renderer.spawnRing(ev.x, ev.y, ev.r || 260, '#c084fc', 5, 0.7);
       break;
+    case 'vfx_snooker':
+      sfx.playPortal();
+      renderer.addShake(9);
+      renderer.spawnRing(CONST.TABLE_CX, CONST.TABLE_CY, 440, '#34d399', 5, 0.75);
+      break;
+    case 'vfx_tornado':
+      sfx.playTornado();
+      renderer.addShake(10);
+      renderer.spawnRing(ev.x, ev.y, (ev.r || 76) + 28, '#38bdf8', 5, 0.65);
+      break;
+    case 'tornado_end':
+      renderer.spawnRing(ev.x, ev.y, 70, '#bae6fd', 4, 0.45);
+      renderer.spawnSparks(ev.x, ev.y, '#e0f2fe', 16);
+      break;
+    case 'vfx_cannon':
+      sfx.playExplosion();
+      renderer.addShake(11);
+      renderer.spawnRing(ev.x, ev.y, 62, '#fb923c', 5, 0.55);
+      renderer.spawnSparks(ev.x, ev.y, '#fde047', 22);
+      break;
+    case 'vfx_freeze':
+      sfx.playFreeze();
+      renderer.spawnRing(ev.x, ev.y, 44, '#7dd3fc', 4, 0.55);
+      renderer.spawnSparks(ev.x, ev.y, '#bae6fd', 14);
+      break;
     case 'cue_placed':
       renderer.spawnRing(ev.x, ev.y, 36, '#34d399', 3);
       break;
@@ -416,14 +457,15 @@ const DEFERRED_CARD_VFX = new Set([
   'vfx_star_laser', 'vfx_paint_bomb', 'vfx_mole', 'vfx_overpass',
   'vfx_portal_link', 'vfx_black_hole', 'vfx_shake', 'vfx_ring', 'ball_spawned', 'sfx',
   'vfx_ice', 'vfx_wind_gust', 'vfx_pickpocket', 'vfx_sweep', 'vfx_quake', 'vfx_gravity_well',
+  'vfx_snooker', 'vfx_tornado', 'vfx_cannon', 'vfx_freeze',
 ]);
 
 function processEventBatch(events) {
-  const cardPlayEv = events.find(e => e.type === 'card_played');
-  const deferredForCard = cardPlayEv ? events.filter(e => DEFERRED_CARD_VFX.has(e.type)) : [];
+  const splashAnchorEv = events.find(e => e.type === 'card_played' || e.type === 'lottery_step');
+  const deferredForCard = splashAnchorEv ? events.filter(e => DEFERRED_CARD_VFX.has(e.type)) : [];
 
   for (const ev of events) {
-    if (cardPlayEv && DEFERRED_CARD_VFX.has(ev.type)) continue; // Fired cleanly inside card splash onEnd!
+    if (splashAnchorEv && DEFERRED_CARD_VFX.has(ev.type)) continue; // Fired cleanly inside card splash onEnd!
 
     if (ev.type === 'card_played') {
       presentationQueue.enqueue({
@@ -433,6 +475,20 @@ function processEventBatch(events) {
         color: ev.color,
         kind: ev.isSecret ? 'secret' : ev.cardId === 'chaos_lottery' ? 'gold' : 'card',
         duration: ev.cardId === 'chaos_lottery' ? HITSTOP_DURATIONS.chaos_lottery : HITSTOP_DURATIONS.card_played,
+        freezeSim: true,
+        onStart: () => sfx.playCard(),
+        onEnd: () => {
+          for (const vfxEv of deferredForCard) runVisualEventNow(vfxEv);
+        },
+      });
+    } else if (ev.type === 'lottery_step') {
+      presentationQueue.enqueue({
+        badge: `🎰 大乐透开奖 · 第 ${ev.index}/${ev.total} 张`,
+        title: ev.title,
+        subtitle: ev.subtitle,
+        color: ev.color || '#fbbf24',
+        kind: ev.isSecret ? 'secret' : 'gold',
+        duration: HITSTOP_DURATIONS.lottery_step,
         freezeSim: true,
         onStart: () => sfx.playCard(),
         onEnd: () => {
@@ -741,7 +797,7 @@ function updateUI() {
     `第 ${st.roundNumber} 轮 · 场上 ${getActiveBallCount(st)}/${CONST.MAX_ON_TABLE_BALLS} 球`;
 
   const useQQGhostCursor =
-    activeTransport.isHumanTurn() && st.phase === 'aiming' && st.shotsRemaining > 0 && !targeting && !st.privacyCurtain;
+    activeTransport.isHumanTurn() && st.phase === 'aiming' && canShootNow(st) && !targeting && !st.privacyCurtain;
   canvas.classList.toggle('show-cursor', !useQQGhostCursor);
 
   renderMiniBalls('p1BallsHud', 'p1');
@@ -821,11 +877,18 @@ function renderBanner() {
     chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}</span>`);
   }
   if (st.blackHolePartyTurn) chips.push(`<span class="mod-chip table">🌀 黑洞狂欢</span>`);
-  if (st.iceTableTurn) chips.push(`<span class="mod-chip table">❄️ 冰雪大世界</span>`);
+  if ((st.iceTableTurnsLeft || 0) > 0 || st.iceTableTurn) {
+    chips.push(`<span class="mod-chip table">❄️ 冰雪(${st.iceTableTurnsLeft || 1}回合)</span>`);
+  }
   if (st.superBounceTurn) chips.push(`<span class="mod-chip gold">🏀 弹力球狂欢</span>`);
   if (st.shrink) chips.push(`<span class="mod-chip table">📐 缩地(${st.shrink.roundsLeft}轮)</span>`);
+  if (st.snookerTable) chips.push(`<span class="mod-chip table">🏟️ 丁俊晖主场(${st.snookerTable.roundsLeft}轮)</span>`);
   if (st.timidEight) chips.push(`<span class="mod-chip gold">😱 胆小黑8(${st.timidEight.roundsLeft}轮)</span>`);
-  if (st.bloatDebuff) chips.push(`<span class="mod-chip curse">🎈 ${sideLabel(st, st.bloatDebuff.targetSide)}球膨胀</span>`);
+  if (st.bloatDebuff) chips.push(`<span class="mod-chip curse">🎈 ${sideLabel(st, st.bloatDebuff.targetSide)}良子大胃袋</span>`);
+  if (st.frozenBalls && st.frozenBalls.length > 0) chips.push(`<span class="mod-chip table">🧊 定身×${st.frozenBalls.length}</span>`);
+  if (st.pendingPhantomCues && st.pendingPhantomCues.length > 0) {
+    chips.push(`<span class="mod-chip cue">👥 幻影白送杆×${st.pendingPhantomCues.length}</span>`);
+  }
   if (st.blindBox) chips.push(`<span class="mod-chip blind">🎁 盲盒(${st.blindBox.turnsLeft}回合)</span>`);
   if (st.callPocketBet && !st.callPocketBet.resolved) chips.push(`<span class="mod-chip gold">🎯 押${st.callPocketBet.pocketName}</span>`);
   const unpaidLoan = st.loanSharkDebts.filter(d => !d.cleared).length;
@@ -866,9 +929,13 @@ function renderBanner() {
   if (st.phase === 'simulating') {
     const simLabels = {
       snowball: '☃️ 暴走雪球冲撞中…',
+      snowball_trio: '☃️ 雪崩三连：3 颗雪球齐发清场中…',
       wind_gust: '💨 仙气吹动中…',
       table_quake: '🌋 掀桌大地震倾斜滚冲中…',
       gravity_well: '🌌 地爆天星引力聚球中…',
+      tornado_sweep: '🌪️ 龙卷风过境卷飞群球中…',
+      cannon: '💣 台球加农炮高速轰射中…',
+      lottery: st.lotteryQueue ? `🎰 疯癫大乐透开奖中（第 ${st.lotteryQueue.stepIndex || 1}/5 张）…` : '🎰 疯癫大乐透逐张开奖中…',
     };
     textEl.textContent = simLabels[st.simMode] || '🎱 物理碰撞结算中…';
     return;
@@ -876,21 +943,51 @@ function renderBanner() {
 
   if (targeting) {
     banner.classList.add('targeting');
-    const cid = targeting.cardId;
+    const cid = targeting.effectiveCardId || targeting.cardId;
+    const opp = getOpponent(st.turn);
+    const maxFreeze = cid === 'freeze_balls'
+      ? Math.min(CONST.FREEZE_MAX_TARGETS, Math.max(0, getRemainingOwnBalls(st, opp).filter(b => !b.frozen && !isFrozenBall(st, b)).length - 1))
+      : 0;
+    const selFreezeCount = (targeting.selectedBallIds || []).length;
     const hints = {
       overpass: targeting.step === 1 ? '🛣️ 第 1 步：点击空位放高架入口（耐久3球）' : '🛣️ 第 2 步：点击任意球袋或地洞作为出口',
       portal_pockets: targeting.step === 1 ? '🚪 第 1 步：点击第 1 个球袋' : '🚪 第 2 步：点击另 1 个不同球袋',
+      pinball_bumpers: targeting.step === 1
+        ? '🟣 第 1 步：避开红色袋口禁区，点击立起第 1 根弹珠柱'
+        : '🟣 第 2 步：避开红色袋口禁区，点击立起第 2 根弹珠柱',
       snowball: '☃️ 点击方向放出暴走雪球',
+      snowball_trio: '☃️ 点击中心方向，扇形齐发 3 颗暴走雪球！',
       paint_bomb: '🎨 点击台面将圈内己方彩球永久刷漆变敌球',
-      star_laser: '⚡ 拖拽两点定激光角度与位置（滚轮/R键旋转），松手发射',
+      star_laser: '⚡ 从白球瞄准方向（自动显示 3 次库边折线反弹），左键发射！',
       call_pocket: '🎯 点击 1 个球袋押注：下杆进己球 +4💎+2🃏',
       gold_ball: '🌕 避开红色禁袋圈与白球圈，点击空位召唤财神金球',
       wind_gust: '💨 点击台面吹出一口气浪，轻推周边群球',
       gravity_well: '🌌 点击台面投放引力核：先吸拢聚球，再轰然炸散',
       table_quake: '🌋 点击方向倾斜震动整张球桌，全场球同步滚冲！',
+      tornado_sweep: targeting.step === 1
+        ? '🌪️ 第 1 步：点击台面选择龙卷风起点'
+        : '🌪️ 第 2 步：点击方向放出龙卷风游走 3 秒！',
+      ball_cannon: targeting.step === 1
+        ? '💣 第 1 步：点击台面任意 1 颗未冻结彩球装填炮弹'
+        : '💣 第 2 步：点击发射方向高速轰出（炮弹自身不进袋）！',
+      freeze_balls: `🧊 点击敌方彩球切换定身（已选 ${selFreezeCount}/${maxFreeze} 颗，至少留 1 颗给对手）`,
     };
-    textEl.textContent = hints[cid] || '选择目标';
-    actEl.innerHTML = `<button class="pill-btn danger-btn" id="cancelTargetBtn">✕ 取消</button>`;
+    textEl.textContent = (targeting.cardId === 'copy_homework' ? '📋【抄作业】' : '') + (hints[cid] || '选择目标');
+    let actHtml = '';
+    if (cid === 'freeze_balls' && selFreezeCount > 0) {
+      actHtml += `<button class="pill-btn" id="confirmFreezeBtn">✅ 确认定身 (${selFreezeCount}颗)</button>`;
+    }
+    actHtml += `<button class="pill-btn danger-btn" id="cancelTargetBtn">✕ 取消</button>`;
+    actEl.innerHTML = actHtml;
+    const confirmBtn = document.getElementById('confirmFreezeBtn');
+    if (confirmBtn) {
+      confirmBtn.onclick = () => {
+        const { cardIndex, selectedBallIds } = targeting;
+        targeting = null;
+        activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { ballIds: [...selectedBallIds] } });
+        updateUI();
+      };
+    }
     document.getElementById('cancelTargetBtn').onclick = () => { targeting = null; updateUI(); };
     return;
   }
@@ -918,9 +1015,12 @@ function renderBanner() {
       ? `剩余${factionLabel(st.sides[st.turn].faction)} ${ownLeft} 颗 · 黑8护盾保护中`
       : '⚡ 黑 8 绝杀赛点！合法打进即获胜';
 
-  textEl.textContent = st.shotsRemaining > 0
-    ? `${goalStr} ｜ 左键锁线启动弧形力度条，再点左键/空格出杆（右键取消）`
-    : `出杆权已用完（${goalStr}）｜ 可继续出牌，完成后点【结束回合】`;
+  const phantomLeft = (st.pendingPhantomCues && st.pendingPhantomCues.length) || 0;
+  textEl.textContent = phantomLeft > 0
+    ? `👥 影分身免费追加杆（剩余 ${phantomLeft} 颗，免洗袋不算过热）｜ 左键锁线出杆`
+    : st.shotsRemaining > 0
+      ? `${goalStr} ｜ 左键锁线启动弧形力度条，再点左键/空格出杆（右键取消）`
+      : `出杆权已用完（${goalStr}）｜ 可继续出牌，完成后点【结束回合】`;
 
   if (st.placedCueThisTurn && st.shotsRemaining > 0) {
     actEl.innerHTML = `<button class="pill-btn" id="repositionCueBtn">🧲 重摆白球</button>`;
@@ -950,6 +1050,9 @@ function renderHand(viewSide) {
       ? '等待回合'
       : getCardPlayBlockReason(st, viewSide, cid);
     const isSelected = targeting && targeting.cardIndex === idx;
+    const oppLastId = cid === 'copy_homework' ? st.sides[getOpponent(viewSide)]?.prevTurnLastCard : null;
+    const copiedDef = oppLastId && CARD_MAP[oppLastId] ? CARD_MAP[oppLastId] : null;
+    const shortDisplay = copiedDef ? `抄:${copiedDef.icon}${copiedDef.name}` : def.shortDesc;
 
     const cardEl = document.createElement('div');
     cardEl.className = `card ${blockReason ? 'disabled' : ''} ${isSelected ? 'selected' : ''}`;
@@ -960,9 +1063,9 @@ function renderHand(viewSide) {
       </div>
       <div class="card-icon">${def.icon}</div>
       <div class="card-title">${def.name}</div>
-      <div class="card-short">${def.shortDesc}</div>
+      <div class="card-short">${shortDisplay}</div>
       ${blockReason ? `<div class="card-reason">${blockReason}</div>` : ''}
-      <div class="card-tooltip"><strong>${def.icon} ${def.name}（${def.cost}费）</strong><br/>${def.fullDesc}</div>
+      <div class="card-tooltip"><strong>${def.icon} ${def.name}（${def.cost}费）</strong><br/>${def.fullDesc}${copiedDef ? `<br/><br/>当前可抄：<strong>${copiedDef.icon} ${copiedDef.name}</strong> — ${copiedDef.fullDesc}` : ''}</div>
     `;
     if (!blockReason) {
       cardEl.onclick = () => onHumanCardClick(viewSide, idx);
@@ -996,7 +1099,13 @@ function onHumanCardClick(side, handIndex) {
   }
 
   qqControls.unlockAim();
-  if (def.target === 'none') {
+  const effectiveCardId =
+    cid === 'copy_homework'
+      ? latestView.sides[getOpponent(side)]?.prevTurnLastCard || cid
+      : cid;
+  const effectiveDef = CARD_MAP[effectiveCardId] || def;
+
+  if (effectiveDef.target === 'none') {
     targeting = null;
     activeTransport.sendCommand({ type: 'play_card', handIndex, payload: {} });
   } else {
@@ -1004,11 +1113,14 @@ function onHumanCardClick(side, handIndex) {
       side,
       cardIndex: handIndex,
       cardId: cid,
+      effectiveCardId,
       step: 1,
       entryPos: null,
       firstPocketUid: null,
+      bumperSpots: [],
+      cannonBallId: null,
+      selectedBallIds: [],
       hoverAngle: 0,
-      laserDrag: { active: false, x1: 0, y1: 0, x2: 0, y2: 0 },
     };
     updateUI();
   }
@@ -1035,19 +1147,22 @@ function findClickedPocket(x, y) {
 
 function handleTargetingMouseDown(x, y) {
   const tg = targeting;
-  const cid = tg.cardId;
+  const cid = tg.effectiveCardId || tg.cardId;
 
   if (cid === 'star_laser') {
-    tg.laserDrag = {
-      active: true, x1: x, y1: y,
-      x2: x + Math.cos(tg.hoverAngle) * 100,
-      y2: y + Math.sin(tg.hoverAngle) * 100,
-    };
+    const cue = getCueBall(latestView);
+    if (!cue || cue.pocketed) return;
+    const dx = x - cue.x;
+    const dy = y - cue.y;
+    if (Math.hypot(dx, dy) < 4) return;
+    const { cardIndex } = tg;
+    targeting = null;
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { dirX: dx, dirY: dy } });
     return;
   }
 
   if (cid === 'gold_ball') {
-    const ok = isLegalCircleSpot(latestView, x, y, CONST.BALL_R, {
+    const ok = isLegalCircleSpot(latestView, x, y, getEffectiveBaseBallRadius(latestView), {
       minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
       minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
       pocketPadding: 18,
@@ -1060,6 +1175,28 @@ function handleTargetingMouseDown(x, y) {
     const { cardIndex } = tg;
     targeting = null;
     activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
+  } else if (cid === 'pinball_bumpers') {
+    const picked = tg.bumperSpots || [];
+    const ok = isLegalCircleSpot(latestView, x, y, CONST.BUMPER_R, {
+      minPocketDist: CONST.BUMPER_MIN_POCKET_DIST,
+      pocketPadding: 18,
+      ballPadding: 12,
+      extraCircles: picked.map(sp => ({ x: sp.x, y: sp.y, r: CONST.BUMPER_R })),
+    });
+    if (!ok) {
+      presentationQueue.enqueue({ title: '弹珠柱需避开红色袋口禁区与球体！', color: '#fb7185', duration: 1.0 });
+      return;
+    }
+    picked.push({ x, y });
+    tg.bumperSpots = picked;
+    if (picked.length < 2) {
+      tg.step = 2;
+      updateUI();
+    } else {
+      const { cardIndex } = tg;
+      targeting = null;
+      activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { spots: picked } });
+    }
   } else if (cid === 'overpass') {
     if (tg.step === 1) {
       if (!isLegalCircleSpot(latestView, x, y, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 })) {
@@ -1095,7 +1232,7 @@ function handleTargetingMouseDown(x, y) {
     const { cardIndex } = tg;
     targeting = null;
     activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { pocketUid: p.uid } });
-  } else if (cid === 'snowball') {
+  } else if (cid === 'snowball' || cid === 'snowball_trio') {
     const cue = getCueBall(latestView);
     if (!cue || cue.pocketed) return;
     const dx = x - cue.x;
@@ -1104,6 +1241,75 @@ function handleTargetingMouseDown(x, y) {
     const { cardIndex } = tg;
     targeting = null;
     activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { dirX: dx, dirY: dy } });
+  } else if (cid === 'tornado_sweep') {
+    if (tg.step === 1) {
+      tg.entryPos = { x, y };
+      tg.step = 2;
+      updateUI();
+    } else {
+      const dx = x - tg.entryPos.x;
+      const dy = y - tg.entryPos.y;
+      if (Math.hypot(dx, dy) < 5) return;
+      const { cardIndex, entryPos } = tg;
+      targeting = null;
+      activeTransport.sendCommand({
+        type: 'play_card',
+        handIndex: cardIndex,
+        payload: { x: entryPos.x, y: entryPos.y, dirX: dx, dirY: dy },
+      });
+    }
+  } else if (cid === 'ball_cannon') {
+    if (tg.step === 1) {
+      let best = null;
+      let bestD = Infinity;
+      for (const b of latestView.balls) {
+        if (b.pocketed || b.type !== 'object' || b.frozen || isFrozenBall(latestView, b)) continue;
+        const d = Math.hypot(x - b.x, y - b.y);
+        if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+      }
+      if (!best) {
+        presentationQueue.enqueue({ title: '请点击 1 颗未冻结的普通彩球！', color: '#fb7185', duration: 0.9 });
+        return;
+      }
+      tg.cannonBallId = best.id;
+      tg.step = 2;
+      updateUI();
+    } else {
+      const cb = latestView.balls.find(b => b.id === tg.cannonBallId && !b.pocketed);
+      if (!cb) { targeting = null; updateUI(); return; }
+      const dx = x - cb.x;
+      const dy = y - cb.y;
+      if (Math.hypot(dx, dy) < 5) return;
+      const { cardIndex, cannonBallId } = tg;
+      targeting = null;
+      activeTransport.sendCommand({
+        type: 'play_card',
+        handIndex: cardIndex,
+        payload: { ballId: cannonBallId, dirX: dx, dirY: dy },
+      });
+    }
+  } else if (cid === 'freeze_balls') {
+    const opp = getOpponent(latestView.turn);
+    const oppUnfrozen = getRemainingOwnBalls(latestView, opp).filter(b => !b.frozen && !isFrozenBall(latestView, b));
+    const maxFreeze = Math.min(CONST.FREEZE_MAX_TARGETS, Math.max(0, oppUnfrozen.length - 1));
+    let best = null;
+    let bestD = Infinity;
+    for (const b of oppUnfrozen) {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+    }
+    if (!best) return;
+    const sel = tg.selectedBallIds || [];
+    const idx = sel.indexOf(best.id);
+    if (idx !== -1) {
+      sel.splice(idx, 1);
+    } else if (sel.length < maxFreeze) {
+      sel.push(best.id);
+    } else {
+      presentationQueue.enqueue({ title: `最多定身 ${maxFreeze} 颗敌球（至少留 1 颗给对手）！`, color: '#fbbf24', duration: 0.95 });
+    }
+    tg.selectedBallIds = sel;
+    updateUI();
   } else if (cid === 'paint_bomb') {
     const { cardIndex } = tg;
     targeting = null;
@@ -1141,10 +1347,6 @@ canvas.addEventListener('mouseleave', () => qqControls.onCanvasMouseLeave());
 window.addEventListener('mousemove', (e) => {
   const pt = getCanvasCoords(e);
   qqControls.onCanvasMouseMove(pt.x, pt.y);
-  if (targeting && targeting.cardId === 'star_laser' && targeting.laserDrag.active) {
-    targeting.laserDrag.x2 = pt.x;
-    targeting.laserDrag.y2 = pt.y;
-  }
 });
 
 canvas.addEventListener('mousedown', (e) => {
@@ -1173,7 +1375,7 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
   if (latestView.phase === 'aiming') {
-    if (latestView.shotsRemaining <= 0) {
+    if (!canShootNow(latestView)) {
       presentationQueue.enqueue({ title: '本回合出杆权已用完！可出牌或点【结束回合】', color: '#fbbf24', duration: 0.95 });
       return;
     }
@@ -1181,28 +1383,9 @@ canvas.addEventListener('mousedown', (e) => {
   }
 });
 
-window.addEventListener('mouseup', (e) => {
-  if (e.button !== 0) return;
-  if (targeting && targeting.cardId === 'star_laser' && targeting.laserDrag.active) {
-    const tg = targeting;
-    const d = tg.laserDrag;
-    d.active = false;
-    let x1 = d.x1, y1 = d.y1, x2 = d.x2, y2 = d.y2;
-    if (Math.hypot(x2 - x1, y2 - y1) < 8) {
-      x2 = x1 + Math.cos(tg.hoverAngle) * 120;
-      y2 = y1 + Math.sin(tg.hoverAngle) * 120;
-    }
-    const { cardIndex } = tg;
-    targeting = null;
-    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x1, y1, x2, y2 } });
-  }
-});
-
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-  if ((e.key === 'r' || e.key === 'R') && targeting && targeting.cardId === 'star_laser') {
-    targeting.hoverAngle += Math.PI / 12;
-  } else if (e.key === 'Escape') {
+  if (e.key === 'Escape') {
     if (targeting) { targeting = null; updateUI(); }
     closeModal('rulesModal');
     document.getElementById('emotePopover').classList.remove('open');
@@ -1468,15 +1651,15 @@ function loop(ts) {
     const canSendAim =
       wsTransport.isHumanTurn() &&
       latestView.phase === 'aiming' &&
-      latestView.shotsRemaining > 0 &&
+      canShootNow(latestView) &&
       !targeting &&
       !presentationQueue.isBusy();
     if (canSendAim && (qqControls.state.mouseInside || qqControls.state.locked)) {
-      const cue = getCueBall(latestView);
-      if (cue && !cue.pocketed) {
+      const shooter = getActiveShooterBall(latestView);
+      if (shooter && !shooter.pocketed) {
         const ghostDist = qqControls.state.locked
           ? qqControls.state.lockedDist
-          : Math.max(cue.r * 2.2, Math.hypot(qqControls.state.mouseX - cue.x, qqControls.state.mouseY - cue.y));
+          : Math.max(shooter.r * 2.2, Math.hypot(qqControls.state.mouseX - shooter.x, qqControls.state.mouseY - shooter.y));
         wsTransport.sendAimPreview({
           active: true,
           angle: qqControls.state.angle,

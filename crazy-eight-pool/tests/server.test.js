@@ -362,3 +362,54 @@ test('S4. Disconnect token reconnect, claim-win after grace, and Rematch alterna
     await app.close();
   }
 });
+
+test('S5. M4 Sequential Chaos Lottery packs tick-exact lottery_step events & patches cleanly in sim_replay', async () => {
+  const { app, wsUrl } = await startTestServer({ seedFactory: () => 40404 });
+  const c1 = new TestWsClient(wsUrl);
+  const c2 = new TestWsClient(wsUrl);
+
+  try {
+    await Promise.all([c1.connect(), c2.connect()]);
+    c1.send({ type: 'create_room', nickname: '乐透房主' });
+    const j1 = await c1.waitFor(m => m.type === 'room_joined');
+    c2.send({ type: 'join_room', roomCode: j1.roomCode, nickname: '乐透好友' });
+    await c2.waitFor(m => m.type === 'room_joined');
+    c1.send({ type: 'set_ready', ready: true });
+    c2.send({ type: 'set_ready', ready: true });
+    await Promise.all([
+      c1.waitFor(m => m.type === 'state'),
+      c2.waitFor(m => m.type === 'state'),
+    ]);
+
+    const room = app.roomManager.getRoomDebug(j1.roomCode);
+    room.state.sides.p1.faction = 'solid';
+    room.state.sides.p2.faction = 'stripe';
+    room.state.sides.p1.mana = 10;
+    room.state.sides.p1.hand = ['chaos_lottery'];
+    room.state.phase = 'aiming';
+    room.state.ballInHand = false;
+    room.state.kitchenOnlyPlacement = false;
+
+    c1.send({ type: 'cmd', cmd: { type: 'play_card', handIndex: 0, payload: {} } });
+    const [rep1, rep2] = await Promise.all([
+      c1.waitFor(m => m.type === 'sim_replay', 3000, 'p1 lottery replay'),
+      c2.waitFor(m => m.type === 'sim_replay', 3000, 'p2 lottery replay'),
+    ]);
+
+    const lotteryEvs = [];
+    for (const item of rep1.timelineEvents) {
+      for (const ev of item.evs) {
+        if (ev.type === 'lottery_step') lotteryEvs.push(ev);
+      }
+    }
+    assert.ok(lotteryEvs.length >= 1 && lotteryEvs.length <= 5, `Expected 1..5 lottery_step events, got ${lotteryEvs.length}`);
+    assert.ok(rep1.patches.length >= lotteryEvs.length - 1, 'Each mid-lottery step must emit a redacted board patch');
+    assert.ok(rep1.totalHitstopMs >= rep1.hitstopMs + 1000, 'totalHitstopMs must include per-card lottery_step hit-stops');
+    assert.notEqual(rep1.endState.phase, 'simulating', 'Lottery replay must settle cleanly without hitting maxTicks lock');
+    assert.equal(rep2.endState.sides.p1.hand, null, 'P2 endState must still hide P1 hand');
+  } finally {
+    await c1.close();
+    await c2.close();
+    await app.close();
+  }
+});

@@ -43,13 +43,17 @@ export function encodeCompactFrame(state, serverTimeMs, seq) {
   }
 
   let sb = null;
-  if (state.snowball && state.snowball.active) {
-    sb = [
-      Math.round(state.snowball.x * 10),
-      Math.round(state.snowball.y * 10),
-      Math.round(state.snowball.r * 10),
-      Math.round((state.snowball.rot || 0) * 100),
-    ];
+  if (state.snowballs && state.snowballs.length > 0) {
+    const act = state.snowballs.filter(s => s.active);
+    if (act.length > 0) {
+      sb = act.map(s => [
+        s.id || 0,
+        Math.round(s.x * 10),
+        Math.round(s.y * 10),
+        Math.round(s.r * 10),
+        Math.round((s.rot || 0) * 100),
+      ]);
+    }
   }
 
   let pc = null;
@@ -60,6 +64,22 @@ export function encodeCompactFrame(state, serverTimeMs, seq) {
       Math.round(p.y * 10),
       Math.round((p.r || 12.5) * 10),
     ]);
+  }
+
+  let ap = null;
+  if (state.activePhantomShooter && !state.activePhantomShooter.dead) {
+    const p = state.activePhantomShooter;
+    ap = [p.id, Math.round(p.x * 10), Math.round(p.y * 10), Math.round((p.r || 12.5) * 10)];
+  }
+
+  let tn = null;
+  if (state.tornado && state.tornado.active) {
+    tn = [
+      Math.round(state.tornado.x * 10),
+      Math.round(state.tornado.y * 10),
+      Math.round(state.tornado.r * 10),
+      Math.round((state.tornado.spinPhase || 0) * 100),
+    ];
   }
 
   let gw = null;
@@ -78,6 +98,8 @@ export function encodeCompactFrame(state, serverTimeMs, seq) {
     b,
     sb,
     pc,
+    ap,
+    tn,
     gw,
   };
 }
@@ -101,15 +123,20 @@ export function decodeCompactFrame(frame) {
       });
     }
   }
-  let sb = null;
+  const sb = [];
   if (frame && Array.isArray(frame.sb)) {
-    sb = {
-      active: true,
-      x: frame.sb[0] / 10,
-      y: frame.sb[1] / 10,
-      r: frame.sb[2] / 10,
-      rot: frame.sb[3] / 100,
-    };
+    for (const row of frame.sb) {
+      if (Array.isArray(row)) {
+        sb.push({
+          id: row[0],
+          active: true,
+          x: row[1] / 10,
+          y: row[2] / 10,
+          r: row[3] / 10,
+          rot: row[4] / 100,
+        });
+      }
+    }
   }
   const pc = [];
   if (frame && Array.isArray(frame.pc)) {
@@ -121,6 +148,20 @@ export function decodeCompactFrame(frame) {
         r: row[3] / 10,
       });
     }
+  }
+  let ap = null;
+  if (frame && Array.isArray(frame.ap)) {
+    ap = { id: frame.ap[0], x: frame.ap[1] / 10, y: frame.ap[2] / 10, r: frame.ap[3] / 10, dead: false };
+  }
+  let tn = null;
+  if (frame && Array.isArray(frame.tn)) {
+    tn = {
+      active: true,
+      x: frame.tn[0] / 10,
+      y: frame.tn[1] / 10,
+      r: frame.tn[2] / 10,
+      spinPhase: frame.tn[3] / 100,
+    };
   }
   let gw = null;
   if (frame && Array.isArray(frame.gw)) {
@@ -138,6 +179,8 @@ export function decodeCompactFrame(frame) {
     balls,
     sb,
     pc,
+    ap,
+    tn,
     gw,
   };
 }
@@ -179,13 +222,17 @@ export function encodeReplayKeyframe(state, tick, prevSnap = null, forceFull = f
   }
 
   let sb = null;
-  if (state.snowball && state.snowball.active) {
-    sb = [
-      Math.round(state.snowball.x * 10),
-      Math.round(state.snowball.y * 10),
-      Math.round(state.snowball.r * 10),
-      Math.round((state.snowball.rot || 0) * 100),
-    ];
+  if (state.snowballs && state.snowballs.length > 0) {
+    const act = state.snowballs.filter(s => s.active);
+    if (act.length > 0) {
+      sb = act.map(s => [
+        s.id || 0,
+        Math.round(s.x * 10),
+        Math.round(s.y * 10),
+        Math.round(s.r * 10),
+        Math.round((s.rot || 0) * 100),
+      ]);
+    }
   }
 
   let pc = null;
@@ -196,6 +243,22 @@ export function encodeReplayKeyframe(state, tick, prevSnap = null, forceFull = f
       Math.round(p.y * 10),
       Math.round((p.r || 12.5) * 10),
     ]);
+  }
+
+  let ap = null;
+  if (state.activePhantomShooter && !state.activePhantomShooter.dead) {
+    const p = state.activePhantomShooter;
+    ap = [p.id, Math.round(p.x * 10), Math.round(p.y * 10), Math.round((p.r || 12.5) * 10)];
+  }
+
+  let tn = null;
+  if (state.tornado && state.tornado.active) {
+    tn = [
+      Math.round(state.tornado.x * 10),
+      Math.round(state.tornado.y * 10),
+      Math.round(state.tornado.r * 10),
+      Math.round((state.tornado.spinPhase || 0) * 100),
+    ];
   }
 
   let gw = null;
@@ -211,6 +274,8 @@ export function encodeReplayKeyframe(state, tick, prevSnap = null, forceFull = f
   const frame = { k: tick, b };
   if (sb) frame.sb = sb;
   if (pc) frame.pc = pc;
+  if (ap) frame.ap = ap;
+  if (tn) frame.tn = tn;
   if (gw) frame.gw = gw;
   if (state.tableQuake && state.tableQuake.active) frame.tq = 1;
   return frame;
@@ -218,7 +283,7 @@ export function encodeReplayKeyframe(state, tick, prevSnap = null, forceFull = f
 
 /**
  * Extracts a lightweight, already-redacted public board patch for mid-shot structural ticks
- * (e.g., ball pocketed, Matryoshka spawn, Blind Box reveal, bumper/mole hole collapse).
+ * (e.g., ball pocketed, Matryoshka spawn, Blind Box reveal, bumper/mole hole collapse, lottery_step).
  */
 export function extractPublicBoardPatch(redactedView) {
   return {
@@ -227,17 +292,24 @@ export function extractPublicBoardPatch(redactedView) {
     overpasses: redactedView.overpasses,
     portals: redactedView.portals,
     bumpers: redactedView.bumpers,
-    snowball: redactedView.snowball,
+    snowballs: redactedView.snowballs,
+    tornado: redactedView.tornado,
+    cannonBallId: redactedView.cannonBallId,
     phantomCues: redactedView.phantomCues,
+    pendingPhantomCues: redactedView.pendingPhantomCues,
+    activePhantomShooter: redactedView.activePhantomShooter,
     gravityWell: redactedView.gravityWell,
     tableQuake: redactedView.tableQuake,
     activeCueCard: redactedView.activeCueCard,
     blackHolePartyTurn: redactedView.blackHolePartyTurn,
+    iceTableTurnsLeft: redactedView.iceTableTurnsLeft,
     iceTableTurn: redactedView.iceTableTurn,
     superBounceTurn: redactedView.superBounceTurn,
     shrink: redactedView.shrink,
+    snookerTable: redactedView.snookerTable,
     timidEight: redactedView.timidEight,
     bloatDebuff: redactedView.bloatDebuff,
+    frozenBalls: redactedView.frozenBalls,
     blindBox: redactedView.blindBox,
     sides: {
       p1: {
@@ -245,6 +317,7 @@ export function extractPublicBoardPatch(redactedView) {
         mana: redactedView.sides.p1.mana,
         handCount: redactedView.sides.p1.handCount,
         remainingOwnCount: redactedView.sides.p1.remainingOwnCount,
+        prevTurnLastCard: redactedView.sides.p1.prevTurnLastCard,
         traps: redactedView.sides.p1.traps,
       },
       p2: {
@@ -252,6 +325,7 @@ export function extractPublicBoardPatch(redactedView) {
         mana: redactedView.sides.p2.mana,
         handCount: redactedView.sides.p2.handCount,
         remainingOwnCount: redactedView.sides.p2.remainingOwnCount,
+        prevTurnLastCard: redactedView.sides.p2.prevTurnLastCard,
         traps: redactedView.sides.p2.traps,
       },
     },

@@ -50,11 +50,12 @@ export const CONST = {
     ELEVATION_SPEED_FLOOR: 0.36,  // Minimum horizontal speed multiplier at max elevation
   },
 
-  // Deck, mana, secrets, overheat
+  // Deck, mana, secrets, overheat, comeback
   HAND_LIMIT: 8,
   MAX_SECRETS: 3,
   MAX_MANA_CAP: 10,
-  START_MANA: 3,
+  START_MANA: 4,
+  COMEBACK_BALL_DIFF: 3,       // If own remaining balls >= opp + 3 at turn start -> +1 mana +1 card
   OVERHEAT_START_SHOT: 3,      // Shots 1-2 completely free!
   OVERHEAT_DRAW_START_SHOT: 4, // Shot 4+ also grants opponent +1 card
   OVERHEAT_MAX_MANA: 4,
@@ -70,8 +71,13 @@ export const CONST = {
   MAX_BUMPERS: 3,
   BUMPER_BOUNCE_MUL: 1.35,
   BUMPER_MIN_SPEED: 13.5,
+  BUMPER_MIN_POCKET_DIST: 110, // Manual pinball placement forbidden near pockets/holes
   TERRAIN_ROUNDS: 3,
+  SNOOKER_ROUNDS: 3,
+  SNOOKER_BALL_SCALE: 0.82,
+  SNOOKER_POCKET_SCALE: 0.82,
   TIMID_EIGHT_ROUNDS: 2,
+  ICE_TABLE_TURNS: 2,          // Lasts caster's turn + opponent's next turn
 
   // Safe eject anti-snipe guard (prevents portal/weld from sniping opposite pocket)
   SAFE_EJECT_GUARD_RAD: (16 * Math.PI) / 180,
@@ -82,14 +88,16 @@ export const CONST = {
   MOLE_HOLE_R: 17.5,
   OVERPASS_ENTRY_R: 22,
   PAINT_BOMB_R: 128,
-  LASER_HALF_W: 40,
-  SHOVEL_FAN_REACH: 168,
-  SHOVEL_FAN_HALF_ANGLE: Math.PI * 0.32, // ~57.6 deg each side
+  LASER_HALF_W: 20,            // Slimmed bouncing laser (half of old 40)
+  LASER_MAX_BOUNCES: 3,        // Reflects off cushions 3 times (4 segments)
+  SHOVEL_FAN_REACH: 205,       // Bigger & punchier blast cone
+  SHOVEL_FAN_HALF_ANGLE: Math.PI * 0.34, // ~61 deg each side
+  SHOVEL_MAX_SHATTER: 3,       // Shatters up to 3 own balls as legal pots
   TIMID_SENSE_R: 155,
   GOLD_BALL_MIN_CUE_DIST: 180,
   GOLD_BALL_MIN_POCKET_DIST: 145,
 
-  // M3 new physics skills tuning
+  // M3 & M4 physics skills tuning
   WIND_GUST_R: 125,
   WIND_GUST_POWER: 7.4,
   MAGNET_PULSE_R: 225,
@@ -101,6 +109,14 @@ export const CONST = {
   GRAVITY_PULL_R: 265,
   GRAVITY_PULL_ACCEL: 0.68,
   GRAVITY_BURST_POWER: 24.0,
+  TORNADO_R: 76,
+  TORNADO_SPEED: 9.2,
+  TORNADO_DURATION: 3.0,
+  TORNADO_SWIRL_ACCEL: 0.82,
+  TORNADO_PULL_ACCEL: 0.44,
+  CANNON_SPEED: 31.0,
+  FREEZE_MAX_TARGETS: 3,
+  LOTTERY_SUBSIM_MAX_TICKS: 480, // 8s max per sub-sim inside sequential lottery
   SUPER_BOUNCE_ACTIVE_SEC: 4.5,
   SUPER_BALL_RESTITUTION: 1.07,
   SUPER_RAIL_RESTITUTION: 1.12,
@@ -151,7 +167,8 @@ export const EMOTES = [
 
 export const HITSTOP_DURATIONS = {
   card_played: 1.25,
-  chaos_lottery: 1.55,
+  chaos_lottery: 1.05,
+  lottery_step: 1.20,
   secret_triggered: 1.45,
   eight_shield_bounce: 1.40,
   gold_ball_pocketed: 1.35,

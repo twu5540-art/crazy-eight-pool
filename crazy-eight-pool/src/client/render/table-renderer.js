@@ -1,14 +1,20 @@
 // Classic Billiard Parlor Table Renderer (Warm Wood Rails + Burgundy/Emerald Top-Lit Felt + QQ Ghost Ball)
 import { CONST } from '../../engine/constants.js';
 import {
+  canShootNow,
   findPocketByUid,
+  getActiveShooterBall,
   getAllPockets,
+  getBallOwner,
   getCueBall,
+  getEffectiveBaseBallRadius,
   getPlayBounds,
   getPocketCaptureRadius,
   isBloatedBall,
+  isFrozenBall,
   isMatchPoint,
   isOpenTable,
+  isSnookerActive,
 } from '../../engine/cards.js';
 import {
   getPaintBombTargets,
@@ -288,6 +294,27 @@ export function createTableRenderer(canvas) {
       ctx.stroke();
     }
 
+    // Frozen crystal lock aura (定身术)
+    const frozen = !!(b.frozen || isFrozenBall(state, b));
+    if (frozen) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const hx = bx + Math.cos(a) * (drawR + 5.5);
+        const hy = by + Math.sin(a) * (drawR + 5.5);
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.fill();
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Ball body (True 3D Quaternion Rolling Surface!)
     ctx.beginPath();
     ctx.arc(bx, by, drawR, 0, Math.PI * 2);
@@ -430,12 +457,50 @@ export function createTableRenderer(canvas) {
     ctx.restore();
   }
 
+  function drawBouncingLaserSegments(segments, halfW, fillStyle, strokeStyle) {
+    if (!segments || segments.length === 0) return;
+    ctx.save();
+    for (const seg of segments) {
+      const dx = seg.x2 - seg.x1;
+      const dy = seg.y2 - seg.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.5) continue;
+      const ang = Math.atan2(dy, dx);
+      ctx.save();
+      ctx.translate(seg.x1, seg.y1);
+      ctx.rotate(ang);
+      if (fillStyle) {
+        ctx.fillStyle = fillStyle;
+        ctx.fillRect(0, -halfW, len, halfW * 2);
+      }
+      if (strokeStyle) {
+        ctx.strokeStyle = strokeStyle;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -halfW); ctx.lineTo(len, -halfW);
+        ctx.moveTo(0, halfW); ctx.lineTo(len, halfW);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // Draw crisp reflection vertices
+    for (let i = 0; i < segments.length - 1; i++) {
+      const seg = segments[i];
+      ctx.beginPath();
+      ctx.arc(seg.x2, seg.y2, Math.max(4, halfW * 0.45), 0, Math.PI * 2);
+      ctx.fillStyle = strokeStyle || fillStyle || '#ffffff';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function renderTargetingPreview(state, targeting, mouseX, mouseY, bounds, allPockets) {
-    const cid = targeting.cardId;
+    const cid = targeting.effectiveCardId || targeting.cardId;
     const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
 
     if (cid === 'gold_ball') {
-      const ok = isLegalCircleSpot(state, mouseX, mouseY, CONST.BALL_R, {
+      const baseR = getEffectiveBaseBallRadius(state);
+      const ok = isLegalCircleSpot(state, mouseX, mouseY, baseR, {
         minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
         minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
         pocketPadding: 18,
@@ -443,7 +508,6 @@ export function createTableRenderer(canvas) {
       });
       const cue = getCueBall(state);
       ctx.save();
-      // Draw clipped pocket & cue exclusion zones so legal mid-table/rail zone is crystal clear!
       ctx.beginPath();
       ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
       ctx.clip();
@@ -466,11 +530,51 @@ export function createTableRenderer(canvas) {
       }
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(mouseX, mouseY, CONST.BALL_R, 0, Math.PI * 2);
+      ctx.arc(mouseX, mouseY, baseR, 0, Math.PI * 2);
       ctx.fillStyle = ok ? 'rgba(251, 191, 36, 0.72)' : 'rgba(239, 68, 68, 0.55)';
       ctx.fill();
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = ok ? '#fef08a' : '#ef4444';
+      ctx.stroke();
+      ctx.restore();
+    } else if (cid === 'pinball_bumpers') {
+      const picked = targeting.bumperSpots || [];
+      const ok = isLegalCircleSpot(state, mouseX, mouseY, CONST.BUMPER_R, {
+        minPocketDist: CONST.BUMPER_MIN_POCKET_DIST,
+        pocketPadding: 18,
+        ballPadding: 12,
+        extraCircles: picked.map(sp => ({ x: sp.x, y: sp.y, r: CONST.BUMPER_R })),
+      });
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
+      ctx.clip();
+      for (const p of allPockets) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, CONST.BUMPER_MIN_POCKET_DIST, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.08)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.42)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 5]);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      for (const sp of picked) {
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, CONST.BUMPER_R, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(217, 70, 239, 0.7)';
+        ctx.fill();
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, CONST.BUMPER_R, 0, Math.PI * 2);
+      ctx.fillStyle = ok ? 'rgba(232, 121, 249, 0.65)' : 'rgba(239, 68, 68, 0.55)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = ok ? '#22d3ee' : '#ef4444';
       ctx.stroke();
       ctx.restore();
     } else if (cid === 'overpass') {
@@ -516,20 +620,23 @@ export function createTableRenderer(canvas) {
         ctx.stroke();
       }
       ctx.restore();
-    } else if (cid === 'snowball') {
+    } else if (cid === 'snowball' || cid === 'snowball_trio') {
       const cue = getCueBall(state);
       if (cue && !cue.pocketed) {
         const dx = mouseX - cue.x;
         const dy = mouseY - cue.y;
-        const l = Math.hypot(dx, dy) || 1;
-        const ux = dx / l;
-        const uy = dy / l;
+        const baseAng = Math.atan2(dy, dx);
+        const offsets = cid === 'snowball_trio' ? [-0.44, 0, 0.44] : [0];
         ctx.save();
-        ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(cue.x + ux * 220, cue.y + uy * 220);
-        ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]); ctx.stroke(); ctx.setLineDash([]);
-        ctx.beginPath(); ctx.arc(cue.x + ux * 36, cue.y + uy * 36, 17, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(186, 230, 253, 0.55)'; ctx.fill();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        for (const off of offsets) {
+          const ux = Math.cos(baseAng + off);
+          const uy = Math.sin(baseAng + off);
+          ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(cue.x + ux * 220, cue.y + uy * 220);
+          ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 3.5; ctx.setLineDash([10, 8]); ctx.stroke(); ctx.setLineDash([]);
+          ctx.beginPath(); ctx.arc(cue.x + ux * 36, cue.y + uy * 36, 16.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.55)'; ctx.fill();
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        }
         ctx.restore();
       }
     } else if (cid === 'paint_bomb') {
@@ -554,35 +661,121 @@ export function createTableRenderer(canvas) {
       }
       ctx.restore();
     } else if (cid === 'star_laser') {
-      const drag = targeting.laserDrag;
-      let x1, y1, x2, y2;
-      if (drag && drag.active) {
-        x1 = drag.x1; y1 = drag.y1; x2 = drag.x2; y2 = drag.y2;
-        if (Math.hypot(x2 - x1, y2 - y1) < 6) { x2 = x1 + 100; y2 = y1; }
-      } else {
-        const ang = targeting.hoverAngle || 0;
-        x1 = mouseX; y1 = mouseY;
-        x2 = mouseX + Math.cos(ang) * 120;
-        y2 = mouseY + Math.sin(ang) * 120;
+      const cue = getCueBall(state);
+      if (cue && !cue.pocketed) {
+        const dx = mouseX - cue.x;
+        const dy = mouseY - cue.y;
+        const dirX = Math.hypot(dx, dy) >= 2 ? dx : 100;
+        const dirY = Math.hypot(dx, dy) >= 2 ? dy : 0;
+        const res = getStarLaserTargets(state, state.turn, dirX, dirY);
+        drawBouncingLaserSegments(res.segments, CONST.LASER_HALF_W, 'rgba(34, 211, 238, 0.16)', 'rgba(34, 211, 238, 0.9)');
+        ctx.save();
+        if (blindActive) {
+          res.allCovered.forEach((b) => {
+            if (b.type === 'cue') return;
+            ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, Math.PI * 2);
+            ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+          });
+        } else {
+          res.harvestBalls.forEach((hb) => {
+            ctx.beginPath(); ctx.arc(hb.x, hb.y, hb.r + 7, 0, Math.PI * 2);
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.5; ctx.stroke();
+          });
+          res.knockEnemyBalls.forEach(({ ball: eb }) => {
+            ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r + 6, 0, Math.PI * 2);
+            ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2.5; ctx.stroke();
+          });
+        }
+        ctx.restore();
       }
-      drawLaserBandStrip(x1, y1, x2, y2, CONST.LASER_HALF_W, 'rgba(34, 211, 238, 0.18)', 'rgba(34, 211, 238, 0.88)', bounds);
-      const res = getStarLaserTargets(state, state.turn, x1, y1, x2, y2);
+    } else if (cid === 'tornado_sweep') {
       ctx.save();
-      if (blindActive) {
-        res.allCovered.forEach((b) => {
-          if (b.type === 'cue') return;
-          ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, Math.PI * 2);
-          ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
-        });
-      } else {
-        res.harvestBalls.forEach((hb) => {
-          ctx.beginPath(); ctx.arc(hb.x, hb.y, hb.r + 7, 0, Math.PI * 2);
-          ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.5; ctx.stroke();
-        });
-        res.knockEnemyBalls.forEach(({ ball: eb }) => {
-          ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r + 6, 0, Math.PI * 2);
-          ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2.5; ctx.stroke();
-        });
+      if (targeting.step === 1) {
+        ctx.beginPath();
+        ctx.arc(mouseX, mouseY, CONST.TORNADO_R, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (targeting.entryPos) {
+        const s = targeting.entryPos;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, CONST.TORNADO_R, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        const dx = mouseX - s.x;
+        const dy = mouseY - s.y;
+        const l = Math.hypot(dx, dy) || 1;
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x + (dx / l) * 200, s.y + (dy / l) * 200);
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([10, 7]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    } else if (cid === 'ball_cannon') {
+      ctx.save();
+      if (targeting.step === 1) {
+        for (const b of state.balls) {
+          if (b.pocketed || b.type !== 'object' || b.frozen || isFrozenBall(state, b)) continue;
+          const hover = Math.hypot(mouseX - b.x, mouseY - b.y) <= b.r + 14;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r + (hover ? 8 : 5), 0, Math.PI * 2);
+          ctx.strokeStyle = hover ? '#fbbf24' : 'rgba(251, 146, 60, 0.65)';
+          ctx.lineWidth = hover ? 3.5 : 2;
+          ctx.stroke();
+        }
+      } else if (targeting.cannonBallId != null) {
+        const cb = state.balls.find(b => b.id === targeting.cannonBallId && !b.pocketed);
+        if (cb) {
+          ctx.beginPath();
+          ctx.arc(cb.x, cb.y, cb.r + 8, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+          const dx = mouseX - cb.x;
+          const dy = mouseY - cb.y;
+          const l = Math.hypot(dx, dy) || 1;
+          ctx.beginPath();
+          ctx.moveTo(cb.x, cb.y);
+          ctx.lineTo(cb.x + (dx / l) * 240, cb.y + (dy / l) * 240);
+          ctx.strokeStyle = '#fb923c';
+          ctx.lineWidth = 4;
+          ctx.setLineDash([10, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      ctx.restore();
+    } else if (cid === 'freeze_balls') {
+      const selSet = new Set(targeting.selectedBallIds || []);
+      const opp = state.turn === 'p1' ? 'p2' : 'p1';
+      ctx.save();
+      for (const b of state.balls) {
+        if (b.pocketed || b.type !== 'object' || b.frozen || isFrozenBall(state, b)) continue;
+        if (getBallOwner(state, b) !== opp) continue;
+        const selected = selSet.has(b.id);
+        const hover = Math.hypot(mouseX - b.x, mouseY - b.y) <= b.r + 14;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + (selected ? 8 : hover ? 7 : 4), 0, Math.PI * 2);
+        ctx.strokeStyle = selected ? '#22d3ee' : hover ? '#bae6fd' : 'rgba(125, 211, 252, 0.5)';
+        ctx.lineWidth = selected ? 3.5 : 2;
+        ctx.stroke();
+        if (selected) {
+          ctx.fillStyle = '#e0f2fe';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('🧊定身', b.x, b.y - b.r - 9);
+        }
       }
       ctx.restore();
     } else if (cid === 'wind_gust') {
@@ -682,10 +875,17 @@ export function createTableRenderer(canvas) {
         ctx.lineWidth = 4 * t + 1;
         ctx.stroke();
       } else if (v.type === 'free_laser') {
-        ctx.globalAlpha = t * 0.78;
-        drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, CONST.LASER_HALF_W, v.color, null, bounds);
-        ctx.globalAlpha = t;
-        drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, 7, '#ffffff', null, bounds);
+        if (v.segments && v.segments.length > 0) {
+          ctx.globalAlpha = t * 0.78;
+          drawBouncingLaserSegments(v.segments, CONST.LASER_HALF_W, v.color, null);
+          ctx.globalAlpha = t;
+          drawBouncingLaserSegments(v.segments, 5, '#ffffff', null);
+        } else {
+          ctx.globalAlpha = t * 0.78;
+          drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, CONST.LASER_HALF_W, v.color, null, bounds);
+          ctx.globalAlpha = t;
+          drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, 5, '#ffffff', null, bounds);
+        }
       } else if (v.type === 'paint_splash') {
         ctx.globalAlpha = t * 0.45;
         ctx.beginPath(); ctx.arc(v.x, v.y, v.r * (1.06 - t * 0.12), 0, Math.PI * 2);
@@ -733,6 +933,22 @@ export function createTableRenderer(canvas) {
     },
     spawnLaser(x1, y1, x2, y2, color = '#22d3ee') {
       vfxList.push({ type: 'free_laser', x1, y1, x2, y2, color, life: 0.85, maxLife: 0.85 });
+    },
+    spawnBouncingLaser(segments, color = '#22d3ee') {
+      vfxList.push({ type: 'free_laser', segments, color, life: 0.9, maxLife: 0.9 });
+    },
+    spawnShatter(x, y, color = '#fbbf24') {
+      vfxList.push({ type: 'ring', x, y, maxR: 54, color, lineWidth: 5, life: 0.52, maxLife: 0.52 });
+      for (let i = 0; i < 20; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 3.2 + Math.random() * 7.8;
+        vfxList.push({
+          type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          color: i % 3 === 0 ? '#ffffff' : color,
+          life: 0.42 + Math.random() * 0.3, maxLife: 0.72, r: 2.5 + Math.random() * 3.2,
+        });
+      }
+      vfxList.push({ type: 'float_text', x, y: y - 14, text: '💥拍碎!', color: '#fef08a', life: 0.95, maxLife: 0.95 });
     },
     spawnPaintSplash(x, y, r) {
       vfxList.push({ type: 'paint_splash', x, y, r, life: 0.85, maxLife: 0.85 });
@@ -794,8 +1010,8 @@ export function createTableRenderer(canvas) {
       // 1. Parlor Wood Frame & Felt
       drawWoodFrame(state, theme);
 
-      // Ice Table frost sheen (冰雪大世界)
-      if (state.iceTableTurn) {
+      // Ice Table frost sheen (冰雪大世界 — lasts 2 turns!)
+      if ((state.iceTableTurnsLeft || 0) > 0 || state.iceTableTurn) {
         ctx.save();
         ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.fillRect(bounds.left, bounds.top, bounds.width, bounds.height);
@@ -811,6 +1027,40 @@ export function createTableRenderer(canvas) {
         ctx.strokeStyle = '#7dd3fc';
         ctx.lineWidth = 3;
         ctx.strokeRect(bounds.left + 2, bounds.top + 2, bounds.width - 4, bounds.height - 4);
+        if (state.iceTableTurnsLeft > 0) {
+          drawBadge(bounds.right - 34, bounds.top - 22, `冰${state.iceTableTurnsLeft}`, '#38bdf8');
+        }
+        ctx.restore();
+      }
+
+      // Snooker Table Markings (丁俊晖的主场 — classic green felt tint + Snooker D-zone & spots!)
+      if (isSnookerActive(state)) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(16, 120, 74, 0.22)';
+        ctx.fillRect(bounds.left, bounds.top, bounds.width, bounds.height);
+        const baulkX = bounds.left + bounds.width * 0.23;
+        const dRadius = bounds.height * 0.18;
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.48)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(baulkX, bounds.top);
+        ctx.lineTo(baulkX, bounds.bottom);
+        ctx.stroke();
+        // Snooker "D" semicircle to the left of baulk line
+        ctx.beginPath();
+        ctx.arc(baulkX, CONST.TABLE_CY, dRadius, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.stroke();
+        // Snooker color spots (blue center, pink pyramid, black top)
+        for (const sx of [CONST.TABLE_CX, bounds.left + bounds.width * 0.72, bounds.left + bounds.width * 0.89]) {
+          ctx.beginPath();
+          ctx.moveTo(sx - 5, CONST.TABLE_CY); ctx.lineTo(sx + 5, CONST.TABLE_CY);
+          ctx.moveTo(sx, CONST.TABLE_CY - 5); ctx.lineTo(sx, CONST.TABLE_CY + 5);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(bounds.left + 2, bounds.top + 2, bounds.width - 4, bounds.height - 4);
+        drawBadge(CONST.TABLE_CX, bounds.top - 22, `🏟️斯诺克${state.snookerTable.roundsLeft}轮`, '#34d399');
         ctx.restore();
       }
 
@@ -1073,28 +1323,53 @@ export function createTableRenderer(canvas) {
         drawBall(state, b, false);
       }
 
-      // 7b. Shadow-Clone Phantom Cue Balls (影分身之术)
-      if (state.phantomCues && state.phantomCues.length > 0) {
-        for (const pc of state.phantomCues) {
-          ctx.save();
-          const glow = ctx.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, pc.r + 12);
-          glow.addColorStop(0, 'rgba(34, 211, 238, 0.85)');
-          glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
-          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r + 12, 0, Math.PI * 2);
-          ctx.fillStyle = glow; ctx.fill();
+      // 7b. Shadow-Clone Phantom Cue Balls (flying, pending bonus shots, and active phantom shooter!)
+      const drawPhantomBall = (pc, isNextToShoot = false, badgeIdx = 0) => {
+        ctx.save();
+        const glow = ctx.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, pc.r + 14);
+        glow.addColorStop(0, 'rgba(34, 211, 238, 0.9)');
+        glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+        ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r + 14, 0, Math.PI * 2);
+        ctx.fillStyle = glow; ctx.fill();
 
-          ctx.globalAlpha = 0.84;
-          const g = ctx.createRadialGradient(pc.x - 4, pc.y - 4, 2, pc.x, pc.y, pc.r);
-          g.addColorStop(0, '#ecfeff');
-          g.addColorStop(0.65, '#67e8f9');
-          g.addColorStop(1, '#0891b2');
-          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r, 0, Math.PI * 2);
-          ctx.fillStyle = g; ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#ffffff';
+        if (isNextToShoot) {
+          ctx.beginPath();
+          ctx.arc(pc.x, pc.y, pc.r + 7 + Math.sin(animTime * 9) * 2.5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 3;
+          ctx.setLineDash([6, 4]);
           ctx.stroke();
-          ctx.restore();
+          ctx.setLineDash([]);
         }
+
+        ctx.globalAlpha = 0.88;
+        const g = ctx.createRadialGradient(pc.x - 4, pc.y - 4, 2, pc.x, pc.y, pc.r);
+        g.addColorStop(0, '#ecfeff');
+        g.addColorStop(0.65, '#67e8f9');
+        g.addColorStop(1, '#0891b2');
+        ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r, 0, Math.PI * 2);
+        ctx.fillStyle = g; ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        if (badgeIdx > 0) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#083344';
+          ctx.font = '900 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`影${badgeIdx}`, pc.x, pc.y);
+        }
+        ctx.restore();
+      };
+      if (state.phantomCues && state.phantomCues.length > 0) {
+        for (const pc of state.phantomCues) drawPhantomBall(pc, false, 0);
+      }
+      if (state.pendingPhantomCues && state.pendingPhantomCues.length > 0) {
+        state.pendingPhantomCues.forEach((pc, idx) => drawPhantomBall(pc, idx === 0, idx + 1));
+      }
+      if (state.activePhantomShooter && !state.activePhantomShooter.dead) {
+        drawPhantomBall(state.activePhantomShooter, false, 0);
       }
 
       // 8. Elevated Overpass Tracks + Riding Balls
@@ -1113,42 +1388,70 @@ export function createTableRenderer(canvas) {
         if (!b.pocketed && b.overpassRide) drawBall(state, b, true);
       }
 
-      // 9. Runaway Snowball
-      if (state.snowball && state.snowball.active) {
-        const sb = state.snowball;
+      // 9. Runaway Snowballs (暴走雪球 & 雪崩三连)
+      if (state.snowballs && state.snowballs.length > 0) {
+        for (const sb of state.snowballs) {
+          if (!sb.active) continue;
+          ctx.save();
+          ctx.translate(sb.x, sb.y);
+          const glow = ctx.createRadialGradient(0, 0, sb.r * 0.3, 0, 0, sb.r + 16);
+          glow.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
+          glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.beginPath(); ctx.arc(0, 0, sb.r + 16, 0, Math.PI * 2); ctx.fillStyle = glow; ctx.fill();
+          ctx.rotate(sb.rot || 0);
+          const g = ctx.createRadialGradient(-sb.r * 0.3, -sb.r * 0.3, 3, 0, 0, sb.r);
+          g.addColorStop(0, '#ffffff'); g.addColorStop(0.65, '#bae6fd'); g.addColorStop(1, '#38bdf8');
+          ctx.beginPath(); ctx.arc(0, 0, sb.r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+          ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 9b. Roaming Tornado Vortex (龙卷风过境)
+      if (state.tornado && state.tornado.active) {
+        const tn = state.tornado;
         ctx.save();
-        ctx.translate(sb.x, sb.y);
-        const glow = ctx.createRadialGradient(0, 0, sb.r * 0.3, 0, 0, sb.r + 16);
-        glow.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
-        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.beginPath(); ctx.arc(0, 0, sb.r + 16, 0, Math.PI * 2); ctx.fillStyle = glow; ctx.fill();
-        ctx.rotate(sb.rot);
-        const g = ctx.createRadialGradient(-sb.r * 0.3, -sb.r * 0.3, 3, 0, 0, sb.r);
-        g.addColorStop(0, '#ffffff'); g.addColorStop(0.65, '#bae6fd'); g.addColorStop(1, '#38bdf8');
-        ctx.beginPath(); ctx.arc(0, 0, sb.r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-        ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
+        ctx.translate(tn.x, tn.y);
+        const outer = ctx.createRadialGradient(0, 0, 8, 0, 0, tn.r + 18);
+        outer.addColorStop(0, 'rgba(224, 242, 254, 0.72)');
+        outer.addColorStop(0.45, 'rgba(56, 189, 248, 0.34)');
+        outer.addColorStop(1, 'rgba(14, 165, 233, 0)');
+        ctx.beginPath(); ctx.arc(0, 0, tn.r + 18, 0, Math.PI * 2);
+        ctx.fillStyle = outer; ctx.fill();
+
+        for (let ring = 1; ring <= 3; ring++) {
+          ctx.save();
+          ctx.rotate((tn.spinPhase || animTime * 12) * (ring % 2 === 0 ? 1.2 : -1.4) + ring);
+          ctx.beginPath();
+          ctx.arc(0, 0, tn.r * (0.28 * ring), 0, Math.PI * 1.45);
+          ctx.strokeStyle = ring === 1 ? '#ffffff' : 'rgba(186, 230, 253, 0.82)';
+          ctx.lineWidth = 4 - ring * 0.7;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+          ctx.restore();
+        }
         ctx.restore();
       }
 
-      // 10. Human QQ Billiards Aiming Overlay (preserves exact locked distance!)
-      if (isHumanTurn && state.phase === 'aiming' && state.shotsRemaining > 0 && !targeting && !state.privacyCurtain) {
-        const cue = getCueBall(state);
-        if (cue && !cue.pocketed && (qqState.mouseInside || qqState.locked)) {
+      // 10. Human QQ Billiards Aiming Overlay (supports real cue & free shadow-clone phantom shots!)
+      if (isHumanTurn && state.phase === 'aiming' && canShootNow(state) && !targeting && !state.privacyCurtain) {
+        const shooter = getActiveShooterBall(state);
+        if (shooter && !shooter.pocketed && (qqState.mouseInside || qqState.locked)) {
           const ghostDist = qqState.locked
             ? qqState.lockedDist
-            : Math.max(cue.r * 2.2, Math.hypot(qqState.mouseX - cue.x, qqState.mouseY - cue.y));
-          drawQQAimOverlay(state, cue, qqState.angle, qqState.power, qqState.locked, ghostDist, true);
+            : Math.max(shooter.r * 2.2, Math.hypot(qqState.mouseX - shooter.x, qqState.mouseY - shooter.y));
+          drawQQAimOverlay(state, shooter, qqState.angle, qqState.power, qqState.locked, ghostDist, true);
         }
       }
 
       // 11. Remote Opponent / AI Live Aim Preview
       const peerAim = remoteAimPreview || aiAimPreview;
       if (peerAim && !isHumanTurn && state.phase === 'aiming') {
-        const cue = getCueBall(state);
-        if (cue && !cue.pocketed) {
+        const shooter = getActiveShooterBall(state);
+        if (shooter && !shooter.pocketed) {
           drawQQAimOverlay(
             state,
-            cue,
+            shooter,
             peerAim.angle,
             peerAim.power ?? 0.08,
             peerAim.locked ?? true,

@@ -2,8 +2,11 @@
 import { CONST } from './constants.js';
 import {
   CARD_MAP,
+  canShootNow,
+  getActiveShooterBall,
   getAllPockets,
   getCueBall,
+  getEffectiveBaseBallRadius,
   getEightBall,
   getGoldBall,
   getOpponent,
@@ -11,6 +14,7 @@ import {
   getRemainingOwnBalls,
   getStandardPockets,
   isBloatedBall,
+  isFrozenBall,
   isOpenTable,
 } from './cards.js';
 import {
@@ -18,6 +22,7 @@ import {
   getPaintBombTargets,
   getStarLaserTargets,
   isLegalCueSpot,
+  pickAutoPayloadForCard,
 } from './helpers.js';
 import { getCardPlayBlockReason } from './engine.js';
 
@@ -65,6 +70,7 @@ export function evaluateShotsForAI(state, side, fromCueX, fromCueY) {
 
   const candidates = [];
   for (const tBall of targets) {
+    if (isFrozenBall(state, tBall)) continue;
     const tBloated = !blindActive && !state.blackHolePartyTurn && isBloatedBall(state, tBall);
     if (tBloated) continue;
 
@@ -155,22 +161,19 @@ function findBestFreeBallSpot(state, side) {
 
 function findBestStarLaser(state, side) {
   if (state.blindBox && state.blindBox.turnsLeft > 0) return null;
+  const cue = getCueBall(state);
+  if (!cue || cue.pocketed) return null;
   let best = null;
   let bestScore = 0;
-  const angles = [0, Math.PI / 6, Math.PI / 3, Math.PI / 2, (2 * Math.PI) / 3, (5 * Math.PI) / 6];
-  const ownBalls = getRemainingOwnBalls(state, side);
-  for (const anchor of ownBalls) {
-    for (const ang of angles) {
-      const x1 = anchor.x;
-      const y1 = anchor.y;
-      const x2 = x1 + Math.cos(ang) * 140;
-      const y2 = y1 + Math.sin(ang) * 140;
-      const res = getStarLaserTargets(state, side, x1, y1, x2, y2);
-      const sc = res.harvestBalls.length * 65 + res.knockEnemyBalls.length * 8;
-      if (sc > bestScore) {
-        bestScore = sc;
-        best = { x1, y1, x2, y2, count: res.harvestBalls.length };
-      }
+  for (let k = 0; k < 24; k++) {
+    const ang = (k / 24) * Math.PI * 2;
+    const dirX = Math.cos(ang) * 140;
+    const dirY = Math.sin(ang) * 140;
+    const res = getStarLaserTargets(state, side, dirX, dirY);
+    const sc = res.harvestBalls.length * 65 + res.knockEnemyBalls.length * 8;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = { dirX, dirY, count: res.harvestBalls.length };
     }
   }
   return best;
@@ -213,7 +216,7 @@ function pickCardCommand(state, side, isPostShot) {
     } else if (cid === 'star_laser') {
       const band = findBestStarLaser(state, side);
       if (band && band.count >= (aiBalls.length <= 2 ? 1 : 2)) {
-        options.push({ idx: i, prio: 96, payload: { x1: band.x1, y1: band.y1, x2: band.x2, y2: band.y2 } });
+        options.push({ idx: i, prio: 96, payload: { dirX: band.dirX, dirY: band.dirY } });
       }
     } else if (cid === 'airdrop_balls') {
       options.push({ idx: i, prio: oppCloseToWin ? 97 : 78, payload: {} });
@@ -236,7 +239,7 @@ function pickCardCommand(state, side, isPostShot) {
       // Summon Golden Ball in legal anti-pocket-camp zone (away from pockets & cue ball)
       const targetX = cue.x < CONST.TABLE_CX ? CONST.TABLE_CX + 135 : CONST.TABLE_CX - 135;
       const targetY = CONST.TABLE_CY + (state.rng.next() - 0.5) * 140;
-      const spot = findSafeSpot(state, targetX, targetY, CONST.BALL_R, {
+      const spot = findSafeSpot(state, targetX, targetY, getEffectiveBaseBallRadius(state), {
         strict: true,
         minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
         minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
@@ -272,7 +275,45 @@ function pickCardCommand(state, side, isPostShot) {
     } else if (cid === 'mole_holes' && state.moleHoles.length < 3) {
       options.push({ idx: i, prio: 73, payload: {} });
     } else if (cid === 'shrink_table' && !state.shrink) {
-      options.push({ idx: i, prio: 68, payload: {} });
+      options.push({ idx: i, prio: state.snookerTable ? 78 : 68, payload: {} });
+    } else if (cid === 'snooker_table' && !state.snookerTable) {
+      options.push({ idx: i, prio: oppCloseToWin || state.shrink ? 84 : 70, payload: {} });
+    } else if (cid === 'snowball_trio' && (aiBalls.length >= 2 || blindActive)) {
+      const targets = blindActive ? state.balls.filter(b => !b.pocketed && b.type !== 'cue') : aiBalls;
+      const pick = state.rng.pick(targets);
+      if (pick) options.push({ idx: i, prio: 91, payload: { dirX: pick.x - cue.x, dirY: pick.y - cue.y } });
+    } else if (cid === 'tornado_sweep') {
+      const autoP = pickAutoPayloadForCard(state, side, 'tornado_sweep');
+      if (autoP) options.push({ idx: i, prio: !bestShot ? 90 : 83, payload: autoP });
+    } else if (cid === 'ball_cannon') {
+      const autoP = pickAutoPayloadForCard(state, side, 'ball_cannon');
+      if (autoP) options.push({ idx: i, prio: !bestShot ? 81 : 73, payload: autoP });
+    } else if (cid === 'freeze_balls') {
+      const oppUnfrozen = oppBalls.filter(b => !isFrozenBall(state, b));
+      if (oppUnfrozen.length >= 2) {
+        const pks = getAllPockets(state);
+        const scored = oppUnfrozen
+          .map(b => ({
+            b,
+            nearD: Math.min(...pks.map(p => Math.hypot(b.x - p.x, b.y - p.y))),
+          }))
+          .sort((a, b) => a.nearD - b.nearD);
+        const maxF = Math.min(CONST.FREEZE_MAX_TARGETS, oppUnfrozen.length - 1);
+        options.push({
+          idx: i,
+          prio: oppCloseToWin ? 93 : 82,
+          payload: { ballIds: scored.slice(0, maxF).map(x => x.b.id) },
+        });
+      }
+    } else if (cid === 'copy_homework') {
+      const oppLast = state.sides[opp]?.prevTurnLastCard;
+      if (oppLast && CARD_MAP[oppLast]) {
+        const autoP = pickAutoPayloadForCard(state, side, oppLast);
+        if (autoP !== null) {
+          const basePrio = CARD_MAP[oppLast].cost >= 5 ? 92 : 79;
+          options.push({ idx: i, prio: basePrio, payload: autoP });
+        }
+      }
     } else if (cid === 'portal_pockets' && state.portals.length === 0) {
       const std = getStandardPockets(state);
       const a = std[state.rng.nextInt(0, 2)];
@@ -293,25 +334,29 @@ function pickCardCommand(state, side, isPostShot) {
         state.portals.length +
         (state.bumpers ? state.bumpers.length : 0) +
         (state.shrink ? 1 : 0) +
+        (state.snookerTable ? 1 : 0) +
         (state.timidEight ? 1 : 0) +
-        (state.bloatDebuff ? 1 : 0);
+        (state.bloatDebuff ? 1 : 0) +
+        (state.frozenBalls && state.frozenBalls.length > 0 ? 1 : 0);
       const hurtByBloat = !!(state.bloatDebuff && state.bloatDebuff.targetSide === side);
+      const hurtByFrozen = !!(state.frozenBalls && state.frozenBalls.some(f => f.targetSide === side));
       const hurtByTimid = !!(state.timidEight && !open && aiBalls.length <= 1);
-      if (hurtByBloat || hurtByTimid || clutter >= 2) {
-        options.push({ idx: i, prio: hurtByBloat || hurtByTimid ? 92 : 80, payload: {} });
+      if (hurtByBloat || hurtByFrozen || hurtByTimid || clutter >= 2) {
+        options.push({ idx: i, prio: hurtByBloat || hurtByFrozen || hurtByTimid ? 92 : 80, payload: {} });
       }
     } else if (cid === 'cue_twin' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 2) {
-      options.push({ idx: i, prio: 85, payload: {} });
+      options.push({ idx: i, prio: 88, payload: {} });
     } else if (cid === 'cue_magnet' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 1) {
       options.push({ idx: i, prio: 84, payload: {} });
     } else if (cid === 'cue_brake' && !isPostShot && state.shotsRemaining > 0 && bestShot) {
       options.push({ idx: i, prio: 79, payload: {} });
     } else if (cid === 'ice_table' && !isPostShot && state.shotsRemaining > 0 && ai.hand.length <= 7) {
-      options.push({ idx: i, prio: 76, payload: {} });
+      options.push({ idx: i, prio: 77, payload: {} });
     } else if (cid === 'super_bounce' && !isPostShot && state.shotsRemaining > 0 && (!bestShot || aiBalls.length >= 3)) {
       options.push({ idx: i, prio: 75, payload: {} });
     } else if (cid === 'pinball_bumpers' && (!state.bumpers || state.bumpers.length < CONST.MAX_BUMPERS)) {
-      options.push({ idx: i, prio: 71, payload: {} });
+      const autoP = pickAutoPayloadForCard(state, side, 'pinball_bumpers');
+      if (autoP) options.push({ idx: i, prio: 72, payload: autoP });
     } else if (cid === 'wind_gust' && ai.hand.length <= 7) {
       const pool = blindActive
         ? state.balls.filter(b => !b.pocketed && b.type !== 'cue')
@@ -406,7 +451,8 @@ function shouldStopForOverheat(state, side) {
 }
 
 function pickShotCommand(state, side) {
-  const cue = getCueBall(state);
+  const shooter = getActiveShooterBall(state);
+  const cue = shooter || getCueBall(state);
   const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
   const candidates = evaluateShotsForAI(state, side, cue.x, cue.y);
   let dirX = 1;
@@ -492,6 +538,11 @@ export function computeNextAiAction(state, side, cardsPlayedThisStep = 0) {
     return { type: 'place_cue', side, x: spot.x, y: spot.y };
   }
 
+  // Always take free shadow-clone phantom shots (zero overheat, zero scratch risk!)
+  if (state.pendingPhantomCues && state.pendingPhantomCues.length > 0) {
+    return pickShotCommand(state, side);
+  }
+
   const stopShooting = state.shotsRemaining <= 0 || shouldStopForOverheat(state, side);
 
   if (cardsPlayedThisStep < 3) {
@@ -499,7 +550,7 @@ export function computeNextAiAction(state, side, cardsPlayedThisStep = 0) {
     if (cardCmd) return cardCmd;
   }
 
-  if (!stopShooting && state.shotsRemaining > 0) {
+  if (!stopShooting && canShootNow(state)) {
     return pickShotCommand(state, side);
   }
 

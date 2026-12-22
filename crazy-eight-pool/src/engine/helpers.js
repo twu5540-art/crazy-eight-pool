@@ -8,6 +8,7 @@ import {
   getAllPockets,
   getBallOwner,
   getCueBall,
+  getEffectiveBaseBallRadius,
   getEightBall,
   getOpponent,
   getPlayBounds,
@@ -15,6 +16,7 @@ import {
   getRemainingOwnBalls,
   isBloatedBall,
   isBothMatchPoint,
+  isFrozenBall,
   isOpenTable,
   sideLabel,
 } from './cards.js';
@@ -225,22 +227,50 @@ export function resolveBallOverlaps(state, clampEntities = false) {
 
 export function syncBallRadii(state) {
   let changed = false;
+  const baseR = getEffectiveBaseBallRadius(state);
   for (const b of state.balls) {
     if (b.pocketed) continue;
-    let targetR = CONST.BALL_R;
+    let targetR = baseR;
     if (b.type === 'cue' && state.activeCueCard === 'cue_bowling') {
-      targetR = CONST.BALL_R * CONST.BOWLING_SCALE;
+      targetR = baseR * CONST.BOWLING_SCALE;
     } else if (isBloatedBall(state, b)) {
-      targetR = CONST.BALL_R * CONST.BLOAT_SCALE;
+      targetR = baseR * CONST.BLOAT_SCALE;
     }
     if (Math.abs(b.r - targetR) > 0.05) {
       b.r = targetR;
       changed = true;
     }
   }
+  if (state.pendingPhantomCues && state.pendingPhantomCues.length > 0) {
+    for (const pc of state.pendingPhantomCues) {
+      pc.r = baseR;
+    }
+  }
   if (changed) {
     resolveBallOverlaps(state, false);
   }
+}
+
+export function scaleTableBallSpacing(state, factor) {
+  const b = getPlayBounds(state);
+  const cx = CONST.TABLE_CX;
+  const cy = CONST.TABLE_CY;
+  for (const ball of state.balls) {
+    if (ball.pocketed || ball.overpassRide) continue;
+    ball.x = cx + (ball.x - cx) * factor;
+    ball.y = cy + (ball.y - cy) * factor;
+    ball.x = Math.max(b.left + ball.r + 6, Math.min(b.right - ball.r - 6, ball.x));
+    ball.y = Math.max(b.top + ball.r + 6, Math.min(b.bottom - ball.r - 6, ball.y));
+  }
+  if (state.pendingPhantomCues && state.pendingPhantomCues.length > 0) {
+    for (const pc of state.pendingPhantomCues) {
+      pc.x = cx + (pc.x - cx) * factor;
+      pc.y = cy + (pc.y - cy) * factor;
+      pc.x = Math.max(b.left + pc.r + 6, Math.min(b.right - pc.r - 6, pc.x));
+      pc.y = Math.max(b.top + pc.r + 6, Math.min(b.bottom - pc.r - 6, pc.y));
+    }
+  }
+  resolveBallOverlaps(state, false);
 }
 
 // =========================================================================
@@ -372,7 +402,8 @@ export function drawCard(state, events, side, reasonPrefix = '') {
 export function spawnExtraColoredBalls(state, events, faction, count, prefX = CONST.TABLE_CX, prefY = CONST.TABLE_CY) {
   const owner = !isOpenTable(state) ? (state.sides.p1.faction === faction ? 'p1' : 'p2') : null;
   const isBloated = !!(owner && state.bloatDebuff && state.bloatDebuff.targetSide === owner);
-  const radius = isBloated ? CONST.BALL_R * CONST.BLOAT_SCALE : CONST.BALL_R;
+  const baseR = getEffectiveBaseBallRadius(state);
+  const radius = isBloated ? baseR * CONST.BLOAT_SCALE : baseR;
   let spawned = 0;
 
   for (let i = 0; i < count; i++) {
@@ -436,45 +467,148 @@ export function getPaintBombTargets(state, side, cx, cy) {
   return { own, allCovered };
 }
 
-export function getStarLaserTargets(state, side, x1, y1, x2, y2) {
-  let dx = x2 - x1;
-  let dy = y2 - y1;
-  let len = Math.hypot(dx, dy);
-  if (len < 1) { dx = 1; dy = 0; len = 1; }
-  const ux = dx / len;
-  const uy = dy / len;
-  const nx = -uy;
-  const ny = ux;
+export function computeBouncingLaserSegments(state, dirX, dirY, maxBounces = CONST.LASER_MAX_BOUNCES) {
+  const cue = getCueBall(state);
+  const b = getPlayBounds(state);
+  const startX = cue && !cue.pocketed ? cue.x : CONST.TABLE_CX;
+  const startY = cue && !cue.pocketed ? cue.y : CONST.TABLE_CY;
 
-  const own = [];
-  const enemy = [];
-  const immune = [];
-  const allCovered = [];
+  let len = Math.hypot(dirX, dirY);
+  let ux = len > 0.0001 ? dirX / len : 1;
+  let uy = len > 0.0001 ? dirY / len : 0;
 
-  for (const b of state.balls) {
-    if (b.pocketed) continue;
-    const signedDist = (b.x - x1) * nx + (b.y - y1) * ny;
-    const absDist = Math.abs(signedDist);
-    if (absDist <= CONST.LASER_HALF_W + b.r * 0.65) {
-      allCovered.push(b);
-      if (b.type === 'eight' || b.type === 'cue' || b.type === 'gold_ball') {
-        immune.push(b);
-      } else if (getBallOwner(state, b) === side) {
-        own.push({ ball: b, dist: absDist });
-      } else {
-        enemy.push({ ball: b, signedDist });
+  let curX = Math.max(b.left + 1, Math.min(b.right - 1, startX));
+  let curY = Math.max(b.top + 1, Math.min(b.bottom - 1, startY));
+  const segments = [];
+  let cumDist = 0;
+
+  for (let segIdx = 0; segIdx <= maxBounces; segIdx++) {
+    let minT = Infinity;
+    let hitX = false;
+    let hitY = false;
+
+    if (Math.abs(ux) > 1e-6) {
+      const tx = ux > 0 ? (b.right - curX) / ux : (b.left - curX) / ux;
+      if (tx > 1e-4 && tx < minT) {
+        minT = tx;
+        hitX = true;
+        hitY = false;
+      }
+    }
+    if (Math.abs(uy) > 1e-6) {
+      const ty = uy > 0 ? (b.bottom - curY) / uy : (b.top - curY) / uy;
+      if (ty > 1e-4) {
+        if (Math.abs(ty - minT) < 1e-3) {
+          hitY = true;
+        } else if (ty < minT) {
+          minT = ty;
+          hitX = false;
+          hitY = true;
+        }
+      }
+    }
+
+    if (!Number.isFinite(minT) || minT <= 0) break;
+    const endX = Math.max(b.left, Math.min(b.right, curX + ux * minT));
+    const endY = Math.max(b.top, Math.min(b.bottom, curY + uy * minT));
+    const segLen = Math.hypot(endX - curX, endY - curY);
+    segments.push({
+      x1: curX,
+      y1: curY,
+      x2: endX,
+      y2: endY,
+      ux,
+      uy,
+      nx: -uy,
+      ny: ux,
+      len: segLen,
+      cumDistStart: cumDist,
+    });
+    cumDist += segLen;
+
+    if (hitX) ux = -ux;
+    if (hitY) uy = -uy;
+    // Step slightly inside bounds to prevent corner zero-length loops
+    curX = Math.max(b.left + 0.5, Math.min(b.right - 0.5, endX + ux * 0.6));
+    curY = Math.max(b.top + 0.5, Math.min(b.bottom - 0.5, endY + uy * 0.6));
+  }
+
+  return segments;
+}
+
+export function getStarLaserTargets(state, side, dirX, dirY) {
+  const segments = computeBouncingLaserSegments(state, dirX, dirY, CONST.LASER_MAX_BOUNCES);
+  const ownMap = new Map();
+  const enemyMap = new Map();
+  const immuneSet = new Set();
+  const coveredSet = new Set();
+
+  for (const seg of segments) {
+    if (seg.len < 0.5) continue;
+    for (const b of state.balls) {
+      if (b.pocketed) continue;
+      const rx = b.x - seg.x1;
+      const ry = b.y - seg.y1;
+      const proj = rx * seg.ux + ry * seg.uy;
+      if (proj < -b.r * 0.6 || proj > seg.len + b.r * 0.6) continue;
+      const clampedProj = Math.max(0, Math.min(seg.len, proj));
+      const closestX = seg.x1 + seg.ux * clampedProj;
+      const closestY = seg.y1 + seg.uy * clampedProj;
+      const dist = Math.hypot(b.x - closestX, b.y - closestY);
+      const signedDist = rx * seg.nx + ry * seg.ny;
+
+      if (dist <= CONST.LASER_HALF_W + b.r * 0.65) {
+        coveredSet.add(b);
+        if (b.type === 'eight' || b.type === 'cue' || b.type === 'gold_ball') {
+          immuneSet.add(b);
+        } else if (getBallOwner(state, b) === side) {
+          const travel = seg.cumDistStart + clampedProj;
+          const prev = ownMap.get(b.id);
+          if (!prev || travel < prev.travel) {
+            ownMap.set(b.id, { ball: b, travel, dist });
+          }
+        } else if (!enemyMap.has(b.id)) {
+          enemyMap.set(b.id, { ball: b, signedDist, nx: seg.nx, ny: seg.ny });
+        }
       }
     }
   }
 
-  own.sort((a, b) => a.dist - b.dist);
+  const own = [...ownMap.values()].sort((a, b) => a.travel - b.travel);
+  const firstSeg = segments[0] || { ux: 1, uy: 0, nx: 0, ny: 1 };
   return {
-    ux, uy, nx, ny,
+    ux: firstSeg.ux,
+    uy: firstSeg.uy,
+    nx: firstSeg.nx,
+    ny: firstSeg.ny,
+    segments,
     harvestBalls: own.slice(0, 4).map(x => x.ball),
-    knockEnemyBalls: enemy,
-    immuneBalls: immune,
-    allCovered,
+    knockEnemyBalls: [...enemyMap.values()],
+    immuneBalls: [...immuneSet],
+    allCovered: [...coveredSet],
   };
+}
+
+export function checkFrozenSoftlock(state, events) {
+  if (!state || !state.frozenBalls || state.frozenBalls.length === 0 || isOpenTable(state)) return;
+  const cue = getCueBall(state);
+  for (const side of ['p1', 'p2']) {
+    const ownBalls = getRemainingOwnBalls(state, side);
+    if (ownBalls.length === 0) continue;
+    const unfrozen = ownBalls.filter(b => !isFrozenBall(state, b));
+    if (unfrozen.length === 0) {
+      // Unfreeze the ball closest to cue ball so the player is never softlocked!
+      let pick = ownBalls[0];
+      if (cue && !cue.pocketed) {
+        pick = ownBalls.reduce((best, cur) =>
+          Math.hypot(cur.x - cue.x, cur.y - cue.y) < Math.hypot(best.x - cue.x, best.y - cue.y) ? cur : best
+        );
+      }
+      state.frozenBalls = state.frozenBalls.filter(f => f.ballId !== pick.id);
+      emit(events, { type: 'vfx_ring', x: pick.x, y: pick.y, maxR: 42, color: '#7dd3fc' });
+      addLog(state, events, 'sys', `🧊 为防死局，${sideLabel(state, side)}的 1 颗被定身彩球自动解冻！`);
+    }
+  }
 }
 
 // =========================================================================
@@ -629,15 +763,7 @@ export function tryTriggerSecretSwap(state, events, cueBall, struckBall) {
 export function tryTriggerSecretWeld(state, events, ball, pocket) {
   const tracker = state.shotTracker;
   if (!tracker || tracker.tableSecretTriggered) return false;
-  if (
-    state.simMode !== 'shot' &&
-    state.simMode !== 'snowball' &&
-    state.simMode !== 'wind_gust' &&
-    state.simMode !== 'table_quake' &&
-    state.simMode !== 'gravity_well'
-  ) {
-    return false;
-  }
+  if (state.simMode === 'laser_knockback') return false;
   const actor = state.turn;
   const defender = getOpponent(actor);
   const defSide = state.sides[defender];
@@ -686,6 +812,43 @@ export function tryTriggerSecretWeld(state, events, ball, pocket) {
     y: pocket.y,
   });
   addLog(state, events, 'trap', `🔒 ${sideLabel(state, defender)}触发暗谋【临时焊袋】！${pocket.name}弹出铁板取消进袋，安全弹回 ${bLabel}！`);
+  return true;
+}
+
+// 临时焊袋 rescue against Big Shovel shatter (saves the first ball about to be shattered!)
+export function tryTriggerSecretWeldForShovel(state, events, ball, hitX, hitY) {
+  const tracker = state.shotTracker;
+  if (!tracker || tracker.tableSecretTriggered) return false;
+  const actor = state.turn;
+  const defender = getOpponent(actor);
+  const defSide = state.sides[defender];
+  const idx = defSide.traps.findIndex(t => t.id === 'secret_weld');
+  if (idx === -1) return false;
+
+  defSide.traps.splice(idx, 1);
+  defSide.discard.push('secret_weld');
+  tracker.tableSecretTriggered = true;
+
+  const dx = ball.x - hitX;
+  const dy = ball.y - hitY;
+  const d = Math.hypot(dx, dy) || 1;
+  ball.vx = (dx / d) * 14;
+  ball.vy = (dy / d) * 14;
+  clampBallSpeed(ball);
+
+  const bLabel = ball.isExtra ? '★球' : `${ball.num}号球`;
+  emit(events, {
+    type: 'secret_triggered',
+    side: defender,
+    cardId: 'secret_weld',
+    title: `🔒 ${sideLabel(state, defender)}触发暗谋【临时焊袋】！`,
+    subtitle: `铁板硬扛大铁锹，救下 ${bLabel}！`,
+    color: '#fbbf24',
+    shake: 12,
+    x: ball.x,
+    y: ball.y,
+  });
+  addLog(state, events, 'trap', `🔒 ${sideLabel(state, defender)}触发暗谋【临时焊袋】！铁板挡下【万宁大铁锹】拍碎，救下 ${bLabel}！`);
   return true;
 }
 
@@ -802,7 +965,8 @@ export function pickAutoPayloadForCard(state, side, cardId) {
       return { pocketUid: state.rng.pick(allPockets).uid };
     }
 
-    case 'snowball': {
+    case 'snowball':
+    case 'snowball_trio': {
       if (!cue || cue.pocketed) return null;
       const target = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
       let dx = target.x - cue.x;
@@ -818,15 +982,77 @@ export function pickAutoPayloadForCard(state, side, cardId) {
     }
 
     case 'star_laser': {
-      const own = getRemainingOwnBalls(state, side);
-      const anchor = own.length > 0 ? state.rng.pick(own) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      if (!cue || cue.pocketed) return null;
+      let bestDir = { dirX: 100, dirY: 0 };
+      let bestScore = -1;
+      for (let k = 0; k < 24; k++) {
+        const ang = (k / 24) * Math.PI * 2;
+        const dx = Math.cos(ang) * 140;
+        const dy = Math.sin(ang) * 140;
+        const res = getStarLaserTargets(state, side, dx, dy);
+        const sc = res.harvestBalls.length * 100 + res.knockEnemyBalls.length * 8;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestDir = { dirX: dx, dirY: dy };
+        }
+      }
+      return bestDir;
+    }
+
+    case 'pinball_bumpers': {
+      const spots = [];
+      for (let k = 0; k < 2; k++) {
+        let chosen = null;
+        for (let attempt = 0; attempt < 95; attempt++) {
+          const tx = b.left + 95 + state.rng.next() * Math.max(40, b.width - 190);
+          const ty = b.top + 78 + state.rng.next() * Math.max(40, b.height - 156);
+          if (
+            isLegalCircleSpot(state, tx, ty, CONST.BUMPER_R, {
+              minPocketDist: CONST.BUMPER_MIN_POCKET_DIST,
+              pocketPadding: 20,
+              ballPadding: 14,
+              extraCircles: spots.map(sp => ({ x: sp.x, y: sp.y, r: CONST.BUMPER_R })),
+            })
+          ) {
+            chosen = { x: tx, y: ty };
+            break;
+          }
+        }
+        if (chosen) spots.push(chosen);
+      }
+      if (spots.length === 0) return null;
+      return { spots };
+    }
+
+    case 'tornado_sweep': {
+      const anchor = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      const sx = Math.max(b.left + 65, Math.min(b.right - 65, anchor.x + (state.rng.next() - 0.5) * 90));
+      const sy = Math.max(b.top + 65, Math.min(b.bottom - 65, anchor.y + (state.rng.next() - 0.5) * 90));
       const ang = state.rng.next() * Math.PI * 2;
-      return {
-        x1: anchor.x,
-        y1: anchor.y,
-        x2: anchor.x + Math.cos(ang) * 140,
-        y2: anchor.y + Math.sin(ang) * 140,
-      };
+      return { x: sx, y: sy, dirX: Math.cos(ang) * 120, dirY: Math.sin(ang) * 120 };
+    }
+
+    case 'ball_cannon': {
+      const candidates = state.balls.filter(
+        ball => !ball.pocketed && ball.type === 'object' && !isFrozenBall(state, ball)
+      );
+      if (candidates.length === 0) return null;
+      const chosen = state.rng.pick(candidates);
+      const other = activeBalls.find(ball => ball.id !== chosen.id) || { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      let dx = other.x - chosen.x;
+      let dy = other.y - chosen.y;
+      if (Math.hypot(dx, dy) < 5) { dx = 120; dy = 0; }
+      return { ballId: chosen.id, dirX: dx, dirY: dy };
+    }
+
+    case 'freeze_balls': {
+      const opp = getOpponent(side);
+      const oppBalls = getRemainingOwnBalls(state, opp).filter(ball => !isFrozenBall(state, ball));
+      if (oppBalls.length <= 1) return null;
+      const maxFreeze = Math.min(CONST.FREEZE_MAX_TARGETS, oppBalls.length - 1);
+      const pool = [...oppBalls];
+      state.rng.shuffle(pool);
+      return { ballIds: pool.slice(0, maxFreeze).map(ball => ball.id) };
     }
 
     case 'wind_gust': {
