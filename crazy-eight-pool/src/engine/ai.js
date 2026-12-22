@@ -102,16 +102,23 @@ export function evaluateShotsForAI(state, side, fromCueX, fromCueY) {
 
 function findBestFreeBallSpot(state, side) {
   const cue = getCueBall(state);
+  const b = getPlayBounds(state);
+  if (state.kitchenOnlyPlacement) {
+    // Opening break: pick a strong break position inside left kitchen
+    const bx = b.left + b.width * 0.24;
+    const by = CONST.TABLE_CY + (state.rng.next() - 0.5) * 60;
+    return findSafeSpot(state, bx, by, cue.r, { ignoreBallId: 0, kitchenOnly: true });
+  }
   const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
   const pockets = getAllPockets(state);
 
   const targets = blindActive
-    ? state.balls.filter(b => !b.pocketed && b.type !== 'cue')
+    ? state.balls.filter(ball => !ball.pocketed && ball.type !== 'cue')
     : isOpenTable(state)
-      ? state.balls.filter(b => !b.pocketed && (b.type === 'object' || b.type === 'gold_ball'))
+      ? state.balls.filter(ball => !ball.pocketed && (ball.type === 'object' || ball.type === 'gold_ball'))
       : getRemainingOwnBalls(state, side).length > 0
         ? getRemainingOwnBalls(state, side)
-        : [getEightBall(state)].filter(b => b && !b.pocketed);
+        : [getEightBall(state)].filter(ball => ball && !ball.pocketed);
 
   let bestSpot = null;
   let bestScore = -1e9;
@@ -130,12 +137,11 @@ function findBestFreeBallSpot(state, side) {
         const cy = tBall.y - uy * (CONST.BALL_R * 2 + backDist);
         if (!isLegalCueSpot(state, cx, cy)) continue;
         if (!isSegmentClear(state, cx, cy, tBall.x - ux * CONST.BALL_R * 2, tBall.y - uy * CONST.BALL_R * 2, ignore)) continue;
-        const sc = 125 - d * 0.1 - backDist * 0.05;
+        const sc = 135 - d * 0.1 - backDist * 0.05;
         if (sc > bestScore) { bestScore = sc; bestSpot = { x: cx, y: cy }; }
       }
     }
   }
-  const b = getPlayBounds(state);
   return bestSpot || findSafeSpot(state, b.left + b.width * 0.3, CONST.TABLE_CY, cue.r, { ignoreBallId: 0 });
 }
 
@@ -219,17 +225,17 @@ function pickCardCommand(state, side, isPostShot) {
     } else if (cid === 'call_pocket' && !isPostShot && bestShot && bestShot.score >= 70 && bestShot.tBall.type === 'object') {
       options.push({ idx: i, prio: 85, payload: { pocketUid: bestShot.pocket.uid } });
     } else if (cid === 'gold_ball' && !isPostShot && state.shotsRemaining > 0) {
-      // Summon Golden Ball near an open corner/center away from cue ball
-      const b = getPlayBounds(state);
-      const targetX = cue.x < CONST.TABLE_CX ? b.right - 160 : b.left + 160;
-      const targetY = CONST.TABLE_CY + (state.rng.next() - 0.5) * 180;
+      // Summon Golden Ball in legal anti-pocket-camp zone (away from pockets & cue ball)
+      const targetX = cue.x < CONST.TABLE_CX ? CONST.TABLE_CX + 135 : CONST.TABLE_CX - 135;
+      const targetY = CONST.TABLE_CY + (state.rng.next() - 0.5) * 140;
       const spot = findSafeSpot(state, targetX, targetY, CONST.BALL_R, {
         strict: true,
         minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+        minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
         pocketPadding: 20,
         ballPadding: 6,
       });
-      if (spot) options.push({ idx: i, prio: 80, payload: spot });
+      if (spot) options.push({ idx: i, prio: 82, payload: spot });
     } else if (cid === 'black_hole_party' && !isPostShot && state.shotsRemaining > 0 && bestShot) {
       const cueNearP = getAllPockets(state).some(p => Math.hypot(cue.x - p.x, cue.y - p.y) < 78);
       if (!cueNearP) options.push({ idx: i, prio: 82, payload: {} });
@@ -277,7 +283,7 @@ function pickCardCommand(state, side, isPostShot) {
   if (options.length === 0) return null;
   options.sort((a, b) => b.prio - a.prio);
   const pick = options[0];
-  if (pick.prio < 62 && state.rng.next() < 0.45) return null;
+  if (pick.prio < 58 && ai.mana < 6 && state.rng.next() < 0.3) return null;
   return { type: 'play_card', side, handIndex: pick.idx, payload: pick.payload };
 }
 
@@ -323,16 +329,18 @@ function pickShotCommand(state, side) {
     }
   } else if (candidates.length > 0) {
     const best = candidates[0];
-    const errDeg = (state.rng.next() - 0.5) * (best.cosTheta > 0.7 ? 2.8 : 4.6);
+    // Sharper club-level AI accuracy!
+    const errDeg = (state.rng.next() - 0.5) * (best.cosTheta > 0.75 ? 0.7 : 1.5);
     const baseAngle = Math.atan2(best.dirY, best.dirX) + (errDeg * Math.PI) / 180;
     dirX = Math.cos(baseAngle);
     dirY = Math.sin(baseAngle);
     const totalDist = best.distCG + best.distTP;
     const cutBoost = 1 / Math.max(0.45, best.cosTheta);
-    power = Math.max(0.28, Math.min(0.86, (totalDist / 840) * cutBoost * 0.68 + 0.16));
-    // Slight natural follow/draw variation for lively AI positioning
-    spinY = best.cosTheta > 0.85 ? (state.rng.next() - 0.5) * 0.5 : 0;
+    // Tuned for weightier cloth speed (MAX_SHOT_POWER 33.5)
+    power = Math.max(0.36, Math.min(0.92, (totalDist / 720) * cutBoost * 0.72 + 0.24));
+    spinY = best.cosTheta > 0.85 ? (state.rng.next() - 0.5) * 0.45 : 0;
   } else {
+    // If holding Big Shovel with no direct pot, smash straight into densest own ball cluster!
     const targets = blindActive
       ? state.balls.filter(b => !b.pocketed && b.type !== 'cue')
       : isOpenTable(state)
@@ -346,7 +354,10 @@ function pickShotCommand(state, side) {
     for (const tb of targets) {
       const d = Math.hypot(tb.x - cue.x, tb.y - cue.y);
       const clear = isSegmentClear(state, cue.x, cue.y, tb.x, tb.y, new Set([0, tb.id]));
-      const sc = (clear ? 100 : 0) - d * 0.1;
+      const clusterBonus = state.activeCueCard === 'cue_shovel'
+        ? targets.filter(o => o.id !== tb.id && Math.hypot(o.x - tb.x, o.y - tb.y) < 130).length * 35
+        : 0;
+      const sc = (clear ? 110 : 0) + clusterBonus - d * 0.1;
       if (sc > bestDirect) { bestDirect = sc; chosen = tb; }
     }
     if (chosen) {
@@ -355,7 +366,9 @@ function pickShotCommand(state, side) {
       const l = Math.hypot(dx, dy) || 1;
       dirX = dx / l;
       dirY = dy / l;
-      power = Math.max(0.32, Math.min(0.75, l / 700 + 0.24));
+      power = state.activeCueCard === 'cue_shovel'
+        ? 0.92
+        : Math.max(0.38, Math.min(0.82, l / 620 + 0.30));
     }
   }
 

@@ -196,7 +196,8 @@ export function createGame(options = {}) {
     washHandsUnlockedEndTurn: false,
     pendingFreeBallForOpponent: false,
 
-    ballInHand: false,
+    ballInHand: true,
+    kitchenOnlyPlacement: true,
     placedCueThisTurn: false,
     winner: null,
     winReason: '',
@@ -231,8 +232,8 @@ export function createGame(options = {}) {
   };
 
   const modeName = mode === 'pve' ? '人机对战 (vs AI)' : mode === 'online' ? '好友线上联机' : '同屏双人 (本地 1v1)';
-  addLog(state, events, 'sys', `🎱 《疯癫中八台球》开局！【${modeName}】开放台面自由开球，黑 8 未清台前受护盾保护！`);
-  startTurn(state, events, 'p1', false, true);
+  addLog(state, events, 'sys', `🎱 《疯癫中八台球》开局！【${modeName}】请先在开球线左侧自由摆放白球，黑 8 未清台前受护盾保护！`);
+  startTurn(state, events, 'p1', true, true);
   return { state, events };
 }
 
@@ -273,6 +274,7 @@ export function startTurn(state, events, side, grantFreeBall, isFirstTurn = fals
   state.washHandsUnlockedEndTurn = false;
   state.pendingFreeBallForOpponent = false;
   state.ballInHand = grantFreeBall;
+  state.kitchenOnlyPlacement = !!isFirstTurn;
   state.placedCueThisTurn = false;
   state.activeCueCard = null;
   state.blackHolePartyTurn = false;
@@ -401,6 +403,7 @@ function validateCardPayload(state, cardId, payload) {
     if (typeof p.x !== 'number' || typeof p.y !== 'number') return false;
     return isLegalCircleSpot(state, p.x, p.y, CONST.BALL_R, {
       minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+      minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
       pocketPadding: 18,
       ballPadding: 5,
     });
@@ -834,7 +837,7 @@ export function executeCard(state, events, side, handIndex, payload = {}) {
       });
       state.balls.push(gb);
       emit(events, { type: 'vfx_ring', x: payload.x, y: payload.y, maxR: 62, color: '#fde047', sfx: 'coin' });
-      addLog(state, events, side, `🌕 ${who}召唤【财神金球】：中立合法目标球，谁打进袋立刻 +4 费 +2 牌！`);
+      addLog(state, events, side, `🌕 ${who}召唤【财神金球】：中立合法目标球，谁打进袋立刻 +3 费 +2 牌！`);
       break;
     }
   }
@@ -917,10 +920,10 @@ export function launchShot(state, events, side, payload) {
   cue.vx = ux * speed;
   cue.vy = uy * speed;
 
-  // Initialize 2D Follow/Draw + Sidespin + Massé Curve
+  // Initialize bold 2D Follow/Draw + Sidespin + Massé Curve
   cue.spinFollowVx = ux * speed * spinY * S.FOLLOW_STRENGTH;
   cue.spinFollowVy = uy * speed * spinY * S.FOLLOW_STRENGTH;
-  cue.spinSide = spinX * Math.min(1.25, speed / 16);
+  cue.spinSide = spinX * Math.min(1.55, 0.55 + speed / 14);
 
   // Left-hand unit normal in canvas coords (+y down): (uy, -ux).
   // Hitting RIGHT side (spinX > 0) curves LEFT; hitting LEFT side (spinX < 0) curves RIGHT!
@@ -928,12 +931,13 @@ export function launchShot(state, events, side, payload) {
   const leftNy = -ux;
   const masseSin = Math.sin(elevRad);
   const curveStrength =
-    spinX * (masseSin * S.MASSE_CURVE_ACCEL + S.SIDE_FLAT_SWERVE) * Math.min(1.15, 0.45 + clampedPower * 0.7);
+    spinX * (masseSin * S.MASSE_CURVE_ACCEL + S.SIDE_FLAT_SWERVE) * Math.min(1.3, 0.65 + clampedPower * 0.65);
   cue.masseAx = leftNx * curveStrength;
   cue.masseAy = leftNy * curveStrength;
   cue.massePower = Math.abs(curveStrength) > 0.001 ? 1.0 : 0;
 
   state.ballInHand = false;
+  state.kitchenOnlyPlacement = false;
   state.placedCueThisTurn = false;
   state.simMode = 'shot';
   state.phase = 'simulating';
@@ -1235,8 +1239,14 @@ export function applyCommand(state, cmd) {
   switch (cmd.type) {
     case 'place_cue': {
       if (state.phase !== 'placing') return { ok: false, error: '当前非自由球摆放阶段', events };
-      if (!isLegalCueSpot(state, cmd.x, cmd.y)) {
-        return { ok: false, error: '此处不可摆放白球（请避开球体、高架与袋口）', events };
+      if (!isLegalCueSpot(state, cmd.x, cmd.y, state.kitchenOnlyPlacement)) {
+        return {
+          ok: false,
+          error: state.kitchenOnlyPlacement
+            ? '开球自由球必须摆在开球线（左侧虚线）以左的合法空位！'
+            : '此处不可摆放白球（请避开球体、高架与袋口）',
+          events,
+        };
       }
       const cue = getCueBall(state);
       cue.x = cmd.x;
@@ -1256,6 +1266,7 @@ export function applyCommand(state, cmd) {
         return { ok: false, error: '无法重摆自由球', events };
       }
       state.ballInHand = true;
+      state.kitchenOnlyPlacement = state.totalShots === 0;
       state.phase = 'placing';
       return { ok: true, events };
     }

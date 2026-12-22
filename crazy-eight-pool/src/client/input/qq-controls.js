@@ -25,8 +25,9 @@ export function createQQControls({
     mouseInside: false,
     angle: 0,
     locked: false,
+    lockedDist: 220,    // Exact distance captured when locking aim!
     // Oscillating power meter (0.04..1.0)
-    powerPhase: 0,      // radians; sin-eased or triangle-eased sweep (~1.2s per sweep)
+    powerPhase: 0,      // radians; sin-eased sweep (~1.25s per sweep)
     power: 0.08,
     // QQ Spin & Elevation (auto-reset after shot!)
     spinX: 0,           // -1 (left) .. +1 (right)
@@ -359,6 +360,10 @@ export function createQQControls({
       if (!canAimNow()) return false;
       if (!state.locked) {
         updateAngleFromMouse();
+        const cue = getCueBall();
+        if (cue) {
+          state.lockedDist = Math.max(cue.r * 2.2, Math.hypot(x - cue.x, y - cue.y));
+        }
         state.locked = true;
         state.powerPhase = 0;
         state.power = 0.06;

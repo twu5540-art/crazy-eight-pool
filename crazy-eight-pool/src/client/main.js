@@ -1,4 +1,4 @@
-// Client Entry Point — Wires Lobby, Classic Parlor Renderer, QQ Controls, PresentationQueue & LocalTransport
+// Client Entry Point — Wires Lobby, Parlor Renderer, QQ Controls, Hit-Stop PresentationQueue & LocalTransport
 import { CONST } from '../engine/constants.js';
 import {
   CARD_DEFS,
@@ -9,6 +9,7 @@ import {
   getCueBall,
   getEffectiveCardCost,
   getOpponent,
+  getPlayBounds,
   getPocketCaptureRadius,
   getRemainingOwnBalls,
   isOpenTable,
@@ -24,7 +25,10 @@ import { createLocalTransport } from './net/local-transport.js';
 
 const canvas = document.getElementById('tableCanvas');
 const sfx = createSfx();
-const presentationQueue = createPresentationQueue(document.getElementById('centerSplash'));
+const presentationQueue = createPresentationQueue(
+  document.getElementById('centerSplash'),
+  document.getElementById('tableStage')
+);
 const renderer = createTableRenderer(canvas);
 
 let latestView = null;
@@ -56,9 +60,7 @@ const transport = createLocalTransport({
     openModal('privacyCurtain');
   },
   onEvents(events) {
-    for (const ev of events) {
-      handleEventVisuals(ev);
-    }
+    processEventBatch(events);
   },
 });
 
@@ -86,12 +88,13 @@ const qqControls = createQQControls({
     sfx.ensure();
     const res = transport.sendCommand({ type: 'shoot', ...payload });
     if (!res.ok && res.error) {
-      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.9 });
+      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 1.0 });
     }
   },
 });
 
-function handleEventVisuals(ev) {
+// Deferred VFX helper: fires card visuals AFTER center splash fades out (zero text occlusion!)
+function runVisualEventNow(ev) {
   switch (ev.type) {
     case 'shot_launched':
       sfx.playCueHit(ev.power);
@@ -110,75 +113,8 @@ function handleEventVisuals(ev) {
       renderer.spawnSparks(ev.x, ev.y, ev.color || '#ffffff', 14);
       break;
     case 'ball_spawned':
-      renderer.spawnRing(ev.x, ev.y, 44, '#fde047', 4, 0.55);
-      renderer.spawnSparks(ev.x, ev.y, ev.color, 10);
-      break;
-    case 'card_played':
-      presentationQueue.enqueue({
-        badge: ev.isSecret ? '暗谋部署' : '技能出牌',
-        title: ev.title,
-        subtitle: ev.subtitle,
-        color: ev.color,
-        kind: ev.isSecret ? 'secret' : 'card',
-        duration: 0.9,
-        onStart: () => sfx.playCard(),
-      });
-      break;
-    case 'secret_triggered':
-      if (ev.shake) renderer.addShake(ev.shake);
-      if (ev.beam) renderer.spawnBeam(ev.beam.x1, ev.beam.y1, ev.beam.x2, ev.beam.y2, '#f43f5e', 0.95);
-      if (ev.x != null) {
-        renderer.spawnSparks(ev.x, ev.y, '#fbbf24', 24);
-        renderer.spawnRing(ev.x, ev.y, 76, '#fb7185', 5, 0.68);
-      }
-      presentationQueue.enqueue({
-        badge: '暗谋触发！',
-        title: ev.title,
-        subtitle: ev.subtitle,
-        color: ev.color || '#fb7185',
-        kind: 'secret',
-        duration: 1.15,
-        onStart: () => sfx.playTrap(),
-      });
-      break;
-    case 'eight_shield_bounce':
-      renderer.addShake(11);
-      renderer.spawnBeam(ev.fromX, ev.fromY, ev.toX, ev.toY, '#fde047', 0.8);
-      renderer.spawnRing(ev.toX, ev.toY, 64, '#fbbf24', 5, 0.7);
-      presentationQueue.enqueue({
-        badge: '黑 8 护盾触发',
-        title: '🛡️ 黑 8 尚未解封，弹回桌心！',
-        subtitle: '不直接判负 · 记犯规（换手送自由球）',
-        color: '#fbbf24',
-        kind: 'shield',
-        duration: 1.15,
-        onStart: () => sfx.playShieldBounce(),
-      });
-      break;
-    case 'gold_ball_pocketed':
-      renderer.addShake(9);
-      renderer.spawnRing(ev.x, ev.y, 82, '#fbbf24', 5, 0.72);
-      renderer.spawnSparks(ev.x, ev.y, '#fde047', 28);
-      presentationQueue.enqueue({
-        badge: '财神大奖',
-        title: ev.title,
-        subtitle: ev.subtitle,
-        color: '#fbbf24',
-        kind: 'gold',
-        duration: 1.15,
-        onStart: () => sfx.playCoin(),
-      });
-      break;
-    case 'faction_assigned':
-      presentationQueue.enqueue({
-        badge: '定花色',
-        title: ev.title,
-        subtitle: ev.subtitle,
-        color: '#34d399',
-        kind: 'gold',
-        duration: 1.1,
-        onStart: () => sfx.playCoin(),
-      });
+      renderer.spawnRing(ev.x, ev.y, 46, '#fde047', 4, 0.6);
+      renderer.spawnSparks(ev.x, ev.y, ev.color, 12);
       break;
     case 'shovel_blast':
       sfx.playExplosion();
@@ -203,26 +139,24 @@ function handleEventVisuals(ev) {
       break;
     case 'vfx_overpass':
       sfx.playPortal();
-      renderer.spawnRing(ev.entryX, ev.entryY, 48, '#38bdf8', 4, 0.55);
-      if (ev.exitX != null) renderer.spawnBeam(ev.entryX, ev.entryY, ev.exitX, ev.exitY, '#fbbf24', 0.8);
+      renderer.spawnRing(ev.entryX, ev.entryY, 50, '#38bdf8', 4, 0.6);
+      if (ev.exitX != null) renderer.spawnBeam(ev.entryX, ev.entryY, ev.exitX, ev.exitY, '#fbbf24', 0.85);
       break;
     case 'vfx_mole':
       sfx.playBurrow();
       renderer.addShake(8);
       renderer.spawnMole(ev.x, ev.y);
-      renderer.spawnRing(ev.x, ev.y, 46, '#d97706', 4, 0.65);
+      renderer.spawnRing(ev.x, ev.y, 48, '#d97706', 4, 0.7);
       break;
     case 'vfx_black_hole':
       sfx.playPortal();
       if (latestView) {
-        for (const p of getAllPockets(latestView)) renderer.spawnRing(p.x, p.y, 92, '#a78bfa', 5, 0.72);
+        for (const p of getAllPockets(latestView)) renderer.spawnRing(p.x, p.y, 92, '#a78bfa', 5, 0.75);
       }
       break;
     case 'vfx_portal_link':
       sfx.playPortal();
-      if (ev.x1 != null && ev.x2 != null) {
-        renderer.spawnBeam(ev.x1, ev.y1, ev.x2, ev.y2, '#e879f9', 0.9);
-      }
+      if (ev.x1 != null && ev.x2 != null) renderer.spawnBeam(ev.x1, ev.y1, ev.x2, ev.y2, '#e879f9', 0.9);
       break;
     case 'vfx_paint_bomb':
       sfx.playExplosion();
@@ -261,15 +195,107 @@ function handleEventVisuals(ev) {
     case 'sfx':
       sfx.playByName(ev.name);
       break;
-    case 'banner':
-      if (ev.sfx) sfx.playByName(ev.sfx);
+  }
+}
+
+const DEFERRED_CARD_VFX = new Set([
+  'vfx_star_laser', 'vfx_paint_bomb', 'vfx_mole', 'vfx_overpass',
+  'vfx_portal_link', 'vfx_black_hole', 'vfx_shake', 'vfx_ring', 'ball_spawned', 'sfx',
+]);
+
+function processEventBatch(events) {
+  const cardPlayEv = events.find(e => e.type === 'card_played');
+  const deferredForCard = cardPlayEv ? events.filter(e => DEFERRED_CARD_VFX.has(e.type)) : [];
+
+  for (const ev of events) {
+    if (cardPlayEv && DEFERRED_CARD_VFX.has(ev.type)) continue; // Fired cleanly inside card splash onEnd!
+
+    if (ev.type === 'card_played') {
       presentationQueue.enqueue({
+        badge: ev.isSecret ? '暗谋部署' : '技能发动',
+        title: ev.title,
+        subtitle: ev.subtitle,
+        color: ev.color,
+        kind: ev.isSecret ? 'secret' : 'card',
+        duration: 1.25,
+        freezeSim: true, // Freezes snowball / laser knockback until banner fades so nothing is blocked!
+        onStart: () => sfx.playCard(),
+        onEnd: () => {
+          for (const vfxEv of deferredForCard) runVisualEventNow(vfxEv);
+        },
+      });
+    } else if (ev.type === 'secret_triggered') {
+      // HIT-STOP FREEZE-FRAME! Pause all moving balls, announce Secret dramatically, then resume exact momentum!
+      presentationQueue.enqueue({
+        badge: '⚡ 暗谋触发！',
+        title: ev.title,
+        subtitle: ev.subtitle,
+        color: ev.color || '#fb7185',
+        kind: 'secret',
+        duration: 1.45,
+        freezeSim: true,
+        onStart: () => sfx.playTrap(),
+        onEnd: () => {
+          if (ev.shake) renderer.addShake(ev.shake);
+          if (ev.beam) renderer.spawnBeam(ev.beam.x1, ev.beam.y1, ev.beam.x2, ev.beam.y2, '#f43f5e', 0.95);
+          if (ev.x != null) {
+            renderer.spawnSparks(ev.x, ev.y, '#fbbf24', 26);
+            renderer.spawnRing(ev.x, ev.y, 76, '#fb7185', 5, 0.7);
+          }
+        },
+      });
+    } else if (ev.type === 'eight_shield_bounce') {
+      // HIT-STOP FREEZE-FRAME for Black 8 Unsealed Shield!
+      presentationQueue.enqueue({
+        badge: '🛡️ 黑 8 护盾触发',
+        title: '黑 8 尚未解封 · 弹回桌心！',
+        subtitle: '不直接判负 · 记犯规（换手送自由球）',
+        color: '#fbbf24',
+        kind: 'shield',
+        duration: 1.4,
+        freezeSim: true,
+        onStart: () => sfx.playShieldBounce(),
+        onEnd: () => {
+          renderer.addShake(11);
+          renderer.spawnBeam(ev.fromX, ev.fromY, ev.toX, ev.toY, '#fde047', 0.85);
+          renderer.spawnRing(ev.toX, ev.toY, 68, '#fbbf24', 5, 0.75);
+        },
+      });
+    } else if (ev.type === 'gold_ball_pocketed') {
+      presentationQueue.enqueue({
+        badge: '🌕 财神大奖',
+        title: ev.title,
+        subtitle: ev.subtitle,
+        color: '#fbbf24',
+        kind: 'gold',
+        duration: 1.35,
+        freezeSim: true,
+        onStart: () => sfx.playCoin(),
+        onEnd: () => {
+          renderer.addShake(9);
+          renderer.spawnRing(ev.x, ev.y, 82, '#fbbf24', 5, 0.72);
+          renderer.spawnSparks(ev.x, ev.y, '#fde047', 28);
+        },
+      });
+    } else if (ev.type === 'faction_assigned') {
+      presentationQueue.enqueue({
+        badge: '🎯 花色已定',
+        title: ev.title,
+        subtitle: ev.subtitle,
+        color: '#34d399',
+        kind: 'gold',
+        duration: 1.35,
+        onStart: () => sfx.playCoin(),
+      });
+    } else if (ev.type === 'banner') {
+      presentationQueue.enqueue({
+        badge: '战局提示',
         title: ev.text,
         color: ev.color || '#fbbf24',
-        duration: 0.95,
+        duration: 1.15,
+        onStart: () => { if (ev.sfx) sfx.playByName(ev.sfx); },
       });
-      break;
-    case 'game_over': {
+    } else if (ev.type === 'game_over') {
       const st = latestRaw || latestView;
       const win = currentMode === 'pvp' || ev.winner === 'p1';
       sfx.playEnd(win);
@@ -283,7 +309,8 @@ function handleEventVisuals(ev) {
       }
       document.getElementById('gameOverReason').textContent = ev.reason;
       openModal('gameOverModal');
-      break;
+    } else {
+      runVisualEventNow(ev);
     }
   }
 }
@@ -291,6 +318,24 @@ function handleEventVisuals(ev) {
 // =========================================================================
 // UI RENDERING
 // =========================================================================
+function setFactionPlate(badgeId, tagId, whoText, faction, isTurn) {
+  const plate = document.getElementById(badgeId);
+  const tag = document.getElementById(tagId);
+  plate.querySelector('.faction-who').textContent = whoText;
+  plate.classList.toggle('active-turn', isTurn);
+
+  tag.classList.remove('solid-tag', 'stripe-tag');
+  if (faction === 'solid') {
+    tag.textContent = '● 纯色 (1-7)';
+    tag.classList.add('solid-tag');
+  } else if (faction === 'stripe') {
+    tag.textContent = '◐ 花色 (9-15)';
+    tag.classList.add('stripe-tag');
+  } else {
+    tag.textContent = '○ 未定花色';
+  }
+}
+
 function updateUI() {
   const st = latestView;
   if (!st) return;
@@ -300,12 +345,8 @@ function updateUI() {
 
   document.getElementById('peekAiBtn').style.display = st.mode === 'pve' ? 'inline-flex' : 'none';
 
-  const p1Badge = document.getElementById('p1Badge');
-  const p2Badge = document.getElementById('p2Badge');
-  p1Badge.textContent = `${st.mode === 'pve' ? '🎯 玩家' : '🎯 P1'} · ${factionLabel(p1.faction)}`;
-  p2Badge.textContent = `${st.mode === 'pve' ? '🤖 AI' : '🔥 P2'} · ${factionLabel(p2.faction)}`;
-  p1Badge.classList.toggle('active-turn', st.turn === 'p1');
-  p2Badge.classList.toggle('active-turn', st.turn === 'p2');
+  setFactionPlate('p1Badge', 'p1FactionTag', st.mode === 'pve' ? '🎯 玩家' : '🎯 P1', p1.faction, st.turn === 'p1');
+  setFactionPlate('p2Badge', 'p2FactionTag', st.mode === 'pve' ? '🤖 AI' : '🔥 P2', p2.faction, st.turn === 'p2');
 
   const turnBadge = document.getElementById('turnBadge');
   turnBadge.textContent = `${sideLabel(st, st.turn)} 回合`;
@@ -335,7 +376,7 @@ function updateUI() {
   const opp = getOpponent(st.turn);
   const oppSide = st.sides[opp];
   document.getElementById('revengeBadge').textContent =
-    `${sideLabel(st, opp)}复仇: +${oppSide.nextTurnBonusMana}费/+${oppSide.nextTurnBonusDraw}牌`;
+    `${sideLabel(st, opp)}复仇 +${oppSide.nextTurnBonusMana}费/+${oppSide.nextTurnBonusDraw}牌`;
 
   const endBtn = document.getElementById('endTurnBtn');
   const canEnd = transport.isHumanTurn() && canEndTurnNow(latestRaw, st.turn);
@@ -343,10 +384,10 @@ function updateUI() {
   endBtn.classList.toggle('pulse-ready', canEnd && st.shotsRemaining === 0);
 
   document.getElementById('p1ManaHud').textContent =
-    `${p1.mana}/${p1.effectiveMaxMana}${p1.turnCardDiscount ? `(-${p1.turnCardDiscount})` : ''}`;
+    `${p1.mana} / ${p1.effectiveMaxMana}${p1.turnCardDiscount ? ` (-${p1.turnCardDiscount})` : ''}`;
   document.getElementById('p1ManaPill').classList.toggle('overcharged', p1.mana > p1.effectiveMaxMana);
   document.getElementById('p2ManaHud').textContent =
-    `${p2.mana}/${p2.effectiveMaxMana}${p2.turnCardDiscount ? `(-${p2.turnCardDiscount})` : ''}`;
+    `${p2.mana} / ${p2.effectiveMaxMana}${p2.turnCardDiscount ? ` (-${p2.turnCardDiscount})` : ''}`;
   document.getElementById('p2ManaPill').classList.toggle('overcharged', p2.mana > p2.effectiveMaxMana);
 
   document.getElementById('p1DeckHud').textContent = `牌库 ${p1.deckCount}`;
@@ -354,11 +395,10 @@ function updateUI() {
 
   const viewSide = st.localSide || 'p1';
   document.getElementById('handTitleText').textContent =
-    `🃏 ${sideLabel(st, viewSide)} 手牌 (${st.sides[viewSide].handCount}/${CONST.HAND_LIMIT}) · 悬停看详情`;
+    `🃏 ${sideLabel(st, viewSide)} 手牌 (${st.sides[viewSide].handCount}/${CONST.HAND_LIMIT}) · 悬停查看详细说明`;
   document.getElementById('roundCountText').textContent =
     `第 ${st.roundNumber} 轮 · 场上 ${getActiveBallCount(st)}/${CONST.MAX_ON_TABLE_BALLS} 球`;
 
-  // Cursor mode: hide native cursor when aiming freely with QQ 4-dot ghost ball!
   const useQQGhostCursor =
     transport.isHumanTurn() && st.phase === 'aiming' && st.shotsRemaining > 0 && !targeting && !st.privacyCurtain;
   canvas.classList.toggle('show-cursor', !useQQGhostCursor);
@@ -377,13 +417,13 @@ function renderMiniBalls(elId, side) {
   const el = document.getElementById(elId);
   const fac = st.sides[side].faction;
   if (!fac) {
-    el.innerHTML = `<span class="mini-count-tag">未定花色</span>`;
+    el.innerHTML = '';
     return;
   }
   const balls = st.balls.filter(b => b.type === 'object' && b.faction === fac);
   const remaining = balls.filter(b => !b.pocketed);
   balls.sort((a, b) => (a.pocketed === b.pocketed ? a.id - b.id : a.pocketed ? 1 : -1));
-  const displayBalls = balls.slice(0, 8);
+  const displayBalls = balls.slice(0, 7);
   let html = '';
   for (const b of displayBalls) {
     const label = b.isExtra ? '★' : String(b.num);
@@ -458,7 +498,7 @@ function renderBanner() {
     return;
   }
   if (st.phase === 'simulating') {
-    textEl.textContent = st.simMode === 'snowball' ? '☃️ 暴走雪球冲撞中…' : '🎱 高速物理碰撞结算中…';
+    textEl.textContent = st.simMode === 'snowball' ? '☃️ 暴走雪球冲撞中…' : '🎱 物理碰撞结算中…';
     return;
   }
 
@@ -472,7 +512,7 @@ function renderBanner() {
       paint_bomb: '🎨 点击台面将圈内己方彩球永久刷漆变敌球',
       star_laser: '⚡ 拖拽两点定激光角度与位置（滚轮/R键旋转），松手发射',
       call_pocket: '🎯 点击 1 个球袋押注：下杆进己球 +4💎+2🃏',
-      gold_ball: '🌕 在虚线圈外（远离白球）的合法空位召唤中立财神金球',
+      gold_ball: '🌕 避开红色禁袋圈与白球圈，点击空位（可贴库中段）召唤 1 费财神金球',
     };
     textEl.textContent = hints[cid] || '选择目标';
     actEl.innerHTML = `<button class="pill-btn danger-btn" id="cancelTargetBtn">✕ 取消</button>`;
@@ -482,24 +522,33 @@ function renderBanner() {
 
   if (st.phase === 'placing') {
     banner.classList.add('targeting');
-    textEl.textContent = `🧲 自由球模式：点击台面合法空位摆放白球（也可先出牌）。`;
+    if (st.kitchenOnlyPlacement) {
+      textEl.textContent = '🎱 开球自由球：点击左侧绿色开球区内任意位置摆放白球（也可直接点右侧确认默认位）';
+      actEl.innerHTML = `<button class="pill-btn" id="defaultBreakBtn">✅ 使用默认开球位</button>`;
+      document.getElementById('defaultBreakBtn').onclick = () => {
+        const b = getPlayBounds(latestRaw);
+        transport.sendCommand({ type: 'place_cue', x: b.left + b.width * 0.25, y: CONST.TABLE_CY });
+      };
+    } else {
+      textEl.textContent = '🧲 自由球模式：点击台面任意合法空位摆放白球（也可先出牌）。';
+    }
     return;
   }
 
   const open = isOpenTable(st);
   const ownLeft = getRemainingOwnBalls(st, st.turn).length;
   const goalStr = open
-    ? (st.totalShots === 0 ? '开球杆（开放台面）' : '开放台面（首个进袋彩球定花色）')
+    ? (st.totalShots === 0 ? '开球杆（开放台面，不锁花色）' : '开放台面（首个合法进袋球定花色）')
     : ownLeft > 0
       ? `剩余${factionLabel(st.sides[st.turn].faction)} ${ownLeft} 颗 · 黑8护盾保护中`
       : '⚡ 黑 8 绝杀赛点！合法打进即获胜';
 
   textEl.textContent = st.shotsRemaining > 0
-    ? `${goalStr} ｜ 左键锁线启动弧形力度条，再点左键出杆（右键取消）`
+    ? `${goalStr} ｜ 左键锁线启动弧形力度条，再点左键/空格出杆（右键取消）`
     : `出杆权已用完（${goalStr}）｜ 可继续出牌，完成后点【结束回合】`;
 
   if (st.placedCueThisTurn && st.shotsRemaining > 0) {
-    actEl.innerHTML = `<button class="pill-btn" id="repositionCueBtn">🧲 重摆自由球</button>`;
+    actEl.innerHTML = `<button class="pill-btn" id="repositionCueBtn">🧲 重摆白球</button>`;
     document.getElementById('repositionCueBtn').onclick = () => {
       qqControls.unlockAim();
       transport.sendCommand({ type: 'reposition_cue' });
@@ -622,11 +671,12 @@ function handleTargetingMouseDown(x, y) {
   if (cid === 'gold_ball') {
     const ok = isLegalCircleSpot(latestRaw, x, y, CONST.BALL_R, {
       minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+      minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
       pocketPadding: 18,
       ballPadding: 5,
     });
     if (!ok) {
-      presentationQueue.enqueue({ title: '请放在远离白球（虚线圈外）的合法空位！', color: '#fb7185', duration: 0.9 });
+      presentationQueue.enqueue({ title: '需避开所有袋口红圈与白球虚线圈！', color: '#fb7185', duration: 1.0 });
       return;
     }
     const { cardIndex } = tg;
@@ -635,7 +685,7 @@ function handleTargetingMouseDown(x, y) {
   } else if (cid === 'overpass') {
     if (tg.step === 1) {
       if (!isLegalCircleSpot(latestRaw, x, y, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 })) {
-        presentationQueue.enqueue({ title: '高架入口需放在合法空位！', color: '#fb7185', duration: 0.85 });
+        presentationQueue.enqueue({ title: '高架入口需放在合法空位！', color: '#fb7185', duration: 0.9 });
         return;
       }
       tg.entryPos = { x, y };
@@ -729,13 +779,13 @@ canvas.addEventListener('mousedown', (e) => {
   if (latestView.phase === 'placing') {
     const res = transport.sendCommand({ type: 'place_cue', x: pt.x, y: pt.y });
     if (!res.ok && res.error) {
-      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.85 });
+      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.95 });
     }
     return;
   }
   if (latestView.phase === 'aiming') {
     if (latestView.shotsRemaining <= 0) {
-      presentationQueue.enqueue({ title: '本回合出杆权已用完！可出牌或点【结束回合】', color: '#fbbf24', duration: 0.9 });
+      presentationQueue.enqueue({ title: '本回合出杆权已用完！可出牌或点【结束回合】', color: '#fbbf24', duration: 0.95 });
       return;
     }
     qqControls.onCanvasLeftClick(pt.x, pt.y);
@@ -832,21 +882,18 @@ document.getElementById('curtainContinueBtn').onclick = () => {
   transport.dismissPrivacyCurtain();
 };
 
-// Populate 26-card gallery
 document.getElementById('rulesCardGrid').innerHTML = CARD_DEFS.map((c, idx) => `
   <div class="rule-card-item">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
       <strong style="color:#fef3c7;">${idx + 1}. ${c.icon} ${c.name}</strong>
       <span class="card-cat cat-${c.category}">${c.catLabel} · ${c.cost}费</span>
     </div>
-    <div style="color:#d6c5b3;font-size:11.5px;line-height:1.45;">${c.fullDesc}</div>
+    <div style="color:#d6c5b3;font-size:12.5px;line-height:1.48;">${c.fullDesc}</div>
   </div>
 `).join('');
 
-// Initialize a background table behind lobby so it looks alive immediately
 transport.startNewGame('pve');
 
-// Main Animation Loop
 let lastTs = performance.now();
 function loop(ts) {
   const dtSec = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));

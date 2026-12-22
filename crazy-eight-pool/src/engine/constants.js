@@ -22,32 +22,32 @@ export const CONST = {
   BOWLING_SCALE: 2.2,
   MAX_ON_TABLE_BALLS: 45,
 
-  // Shot power & physics
-  MAX_SHOT_POWER: 50.0,
-  MIN_SHOT_POWER: 2.4,
-  MAX_BALL_SPEED: 62.0,
-  MIN_STOP_SPEED: 0.085,
-  BASE_SUBSTEPS: 18,
-  MAX_SUBSTEPS: 40,
-  BALL_RESTITUTION: 0.985,
-  RAIL_RESTITUTION: 0.89,
-  FRICTION_MUL: 0.9925,
-  FRICTION_LIN: 0.014,
+  // Shot power & physics (weighty woolen cloth feel + readable collision pace)
+  MAX_SHOT_POWER: 33.5,
+  MIN_SHOT_POWER: 2.0,
+  MAX_BALL_SPEED: 44.0,
+  MIN_STOP_SPEED: 0.08,
+  BASE_SUBSTEPS: 16,
+  MAX_SUBSTEPS: 36,
+  BALL_RESTITUTION: 0.975,
+  RAIL_RESTITUTION: 0.86,
+  FRICTION_MUL: 0.9885,
+  FRICTION_LIN: 0.020,
 
-  // 2D Spin & Massé (QQ Billiards style — tuned centrally for rapid feel iteration)
+  // 2D Spin & Massé (QQ Billiards style — unmistakable English, Follow/Draw & Banana Massé)
   SPIN: {
-    FOLLOW_STRENGTH: 0.24,        // Follow/Draw total conserved velocity ratio vs initial speed (medium shot ~260px draw/follow)
-    FOLLOW_PREHIT_DECAY: 0.992,   // Gentle decay before hitting first ball
-    FOLLOW_TRANSFER_RATE: 0.16,   // Fraction of remaining follow/draw spin converted to velocity per tick (exact sum = 1.0!)
-    SIDE_CUSHION_FACTOR: 0.44,    // Sidespin tangential velocity kick on cushion contact
-    SIDE_DECAY: 0.986,            // Per-frame sidespin decay
-    SIDE_CUSHION_LOSS: 0.55,      // Sidespin retention after hitting cushion
-    SIDE_FLAT_SWERVE: 0.016,      // Subtle swerve at 0° elevation with extreme English
+    FOLLOW_STRENGTH: 0.44,        // Follow/Draw total conserved velocity ratio vs initial speed
+    FOLLOW_PREHIT_DECAY: 0.993,   // Gentle decay before hitting first ball
+    FOLLOW_TRANSFER_RATE: 0.17,   // Fraction of remaining follow/draw spin converted per tick (exact sum = 1.0)
+    SIDE_CUSHION_FACTOR: 1.08,    // Bold 35-48° sidespin tangential kick on cushion contact!
+    SIDE_DECAY: 0.988,            // Per-frame sidespin decay
+    SIDE_CUSHION_LOSS: 0.58,      // Sidespin retention after hitting cushion
+    SIDE_FLAT_SWERVE: 0.028,      // Subtle swerve at 0° elevation with full English
     MAX_ELEVATION_DEG: 70,        // Max cue elevation for Massé curve shots
-    ELEVATION_SPEED_FLOOR: 0.34,  // Minimum horizontal speed multiplier at max elevation
-    MASSE_CURVE_ACCEL: 0.088,     // Lateral curve acceleration from elevated sidespin (smooth controllable banana curve)
-    MASSE_DECAY: 0.968,           // Per-frame massé curve decay
-    MASSE_COLLISION_LOSS: 0.25,   // Massé curve retained after striking ball/rail
+    ELEVATION_SPEED_FLOOR: 0.38,  // Minimum horizontal speed multiplier at max elevation
+    MASSE_CURVE_ACCEL: 0.25,      // Dramatic controllable banana curve around obstacle balls!
+    MASSE_DECAY: 0.958,           // Per-frame massé curve decay
+    MASSE_COLLISION_LOSS: 0.22,   // Massé curve retained after striking ball/rail
   },
 
   // Deck, mana, secrets, overheat
@@ -70,15 +70,18 @@ export const CONST = {
   // Safe eject anti-snipe guard (prevents portal/weld from sniping opposite pocket)
   SAFE_EJECT_GUARD_RAD: (16 * Math.PI) / 180,
 
-  // Skill geometry
-  MOLE_HOLE_R: 21,
+  // Skill geometry & tighter realistic pockets
+  CORNER_POCKET_R: 18.5,
+  SIDE_POCKET_R: 17.5,
+  MOLE_HOLE_R: 17.5,
   OVERPASS_ENTRY_R: 22,
   PAINT_BOMB_R: 128,
   LASER_HALF_W: 40,
   SHOVEL_FAN_REACH: 168,
   SHOVEL_FAN_HALF_ANGLE: Math.PI * 0.32, // ~57.6 deg each side
   TIMID_SENSE_R: 155,
-  GOLD_BALL_MIN_CUE_DIST: 240,
+  GOLD_BALL_MIN_CUE_DIST: 180,
+  GOLD_BALL_MIN_POCKET_DIST: 145,
 };
 
 export const SOLID_COLORS = {

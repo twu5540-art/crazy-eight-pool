@@ -1,11 +1,19 @@
-// Presentation Queue: paces card plays, secret reveals, faction assignment & dramatic splashes
-// Ensures BOTH human & AI actions display cleanly one-by-one with reaction time!
+// Dramatic Presentation Queue with Hit-Stop Freeze-Frame & Post-Splash Effect Callbacks
+// 1. Displays impactful center announcements cleanly BEFORE card VFX / AI shots execute (zero text occlusion!)
+// 2. Supports `freezeSim: true` so Secrets & Black-8 Shield FREEZE mid-shot physics, announce dramatically,
+//    then resume exact ball momentum the instant the splash fades out!
 
-export function createPresentationQueue(overlayEl) {
+export function createPresentationQueue(overlayEl, stageEl) {
   const queue = [];
   let active = null;
 
+  function syncHitstopClass() {
+    if (!stageEl) return;
+    stageEl.classList.toggle('hitstop-active', !!(active && active.freezeSim));
+  }
+
   function renderActive() {
+    syncHitstopClass();
     if (!overlayEl) return;
     if (!active) {
       overlayEl.classList.remove('visible', 'kind-secret', 'kind-gold', 'kind-card', 'kind-shield');
@@ -20,25 +28,40 @@ export function createPresentationQueue(overlayEl) {
     overlayEl.style.setProperty('--splash-color', active.color || '#fbbf24');
     overlayEl.classList.remove('kind-secret', 'kind-gold', 'kind-card', 'kind-shield');
     if (active.kind) overlayEl.classList.add(`kind-${active.kind}`);
+    // Re-trigger dramatic zoom animation cleanly when back-to-back splashes fire
+    overlayEl.classList.remove('visible');
+    void overlayEl.offsetWidth;
     overlayEl.classList.add('visible');
+  }
+
+  function startNext() {
+    if (queue.length === 0) {
+      active = null;
+      renderActive();
+      return;
+    }
+    active = queue.shift();
+    if (active.onStart) active.onStart();
+    renderActive();
   }
 
   return {
     enqueue(item) {
-      queue.push({
+      const entry = {
         title: item.title || '',
         subtitle: item.subtitle || '',
         badge: item.badge || '',
         color: item.color || '#fbbf24',
         kind: item.kind || 'card',
-        duration: item.duration ?? 0.95,
+        duration: item.duration ?? 1.25,
+        freezeSim: !!item.freezeSim,
         elapsed: 0,
         onStart: item.onStart || null,
-      });
+        onEnd: item.onEnd || null,
+      };
+      queue.push(entry);
       if (!active) {
-        active = queue.shift();
-        if (active.onStart) active.onStart();
-        renderActive();
+        startNext();
       }
     },
 
@@ -46,9 +69,10 @@ export function createPresentationQueue(overlayEl) {
       if (!active) return;
       active.elapsed += dtSec;
       if (active.elapsed >= active.duration) {
-        active = queue.length > 0 ? queue.shift() : null;
-        if (active && active.onStart) active.onStart();
-        renderActive();
+        const finished = active;
+        active = null;
+        if (finished.onEnd) finished.onEnd();
+        startNext();
       }
     },
 
@@ -60,6 +84,10 @@ export function createPresentationQueue(overlayEl) {
 
     isBusy() {
       return active !== null || queue.length > 0;
+    },
+
+    isSimFrozen() {
+      return !!(active && active.freezeSim);
     },
   };
 }

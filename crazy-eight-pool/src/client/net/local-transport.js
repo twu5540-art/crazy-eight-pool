@@ -110,8 +110,11 @@ export function createLocalTransport({ presentationQueue, onState, onEvents, onA
     tick(dtSec) {
       if (!rawState) return;
 
-      // 1. Fixed 60Hz deterministic physics simulation
+      // 1. Fixed 60Hz deterministic physics simulation (pauses cleanly during Hit-Stop Freeze-Frames!)
       if (rawState.phase === 'simulating') {
+        if (presentationQueue && presentationQueue.isSimFrozen()) {
+          return;
+        }
         simAccumulator += Math.min(0.05, dtSec);
         let stepped = false;
         let maxSteps = 4;
@@ -120,6 +123,11 @@ export function createLocalTransport({ presentationQueue, onState, onEvents, onA
           const { settled, events } = stepSimulationTick(rawState);
           stepped = true;
           if (events.length > 0) handleEngineEvents(events);
+          // Break out IMMEDIATELY on the exact tick a Secret or Shield triggers Hit-Stop!
+          if (presentationQueue && presentationQueue.isSimFrozen()) {
+            simAccumulator = 0;
+            break;
+          }
           if (settled) {
             simAccumulator = 0;
             aiCardsThisStep = 0;

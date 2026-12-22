@@ -88,6 +88,7 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
     washHandsUnlockedEndTurn: state.washHandsUnlockedEndTurn,
     pendingFreeBallForOpponent: state.pendingFreeBallForOpponent,
     ballInHand: state.ballInHand,
+    kitchenOnlyPlacement: !!state.kitchenOnlyPlacement,
     placedCueThisTurn: state.placedCueThisTurn,
     winner: state.winner,
     winReason: state.winReason,

@@ -124,10 +124,10 @@ export const CARD_DEFS = [
     fullDesc: '需有出杆权：选1个袋押注，下一杆有合法己方球（或开放台彩球）落入该袋立刻+4临时费+抽2牌，否则对手下轮+2费+1牌。',
   },
   {
-    id: 'gold_ball', name: '财神金球', cost: 2, category: 'gamble', catLabel: '公共争夺',
+    id: 'gold_ball', name: '财神金球', cost: 1, category: 'gamble', catLabel: '公共争夺',
     target: 'gold_ball', icon: '🌕', requiresFaction: false,
-    shortDesc: '远点召中立金球 · 谁打进+4💎+2🃏',
-    fullDesc: '在远离白球的合法空位召唤1颗中立闪亮金球（全场上限1颗，合法目标、不计清台）：谁先把它打进袋立刻+4临时费+2牌并返还出杆权！',
+    shortDesc: '禁袋区召中立金球 · 进袋+3💎+2🃏',
+    fullDesc: '在远离所有球袋/地洞(≥145px)与白球(≥180px)的空位召唤1颗中立金球（全场上限1颗，可贴库中段，合法目标不计清台）：谁打进袋立刻+3临时费+2牌并返还出杆权！',
   },
 
   // 【五、统一 2 费「暗谋（奥秘）」系（6张，含重做后的套娃诅咒！）】
@@ -222,13 +222,15 @@ export function getPlayBounds(state) {
 export function getStandardPockets(state) {
   const b = getPlayBounds(state);
   const cx = CONST.TABLE_CX;
+  const cr = CONST.CORNER_POCKET_R;
+  const sr = CONST.SIDE_POCKET_R;
   return [
-    { uid: 'p0', id: 0, isHole: false, name: '左上袋', x: b.left + 4, y: b.top + 4, r: 23, corner: true },
-    { uid: 'p1', id: 1, isHole: false, name: '中上袋', x: cx, y: b.top - 2, r: 21, corner: false },
-    { uid: 'p2', id: 2, isHole: false, name: '右上袋', x: b.right - 4, y: b.top + 4, r: 23, corner: true },
-    { uid: 'p3', id: 3, isHole: false, name: '左下袋', x: b.left + 4, y: b.bottom - 4, r: 23, corner: true },
-    { uid: 'p4', id: 4, isHole: false, name: '中下袋', x: cx, y: b.bottom + 2, r: 21, corner: false },
-    { uid: 'p5', id: 5, isHole: false, name: '右下袋', x: b.right - 4, y: b.bottom - 4, r: 23, corner: true },
+    { uid: 'p0', id: 0, isHole: false, name: '左上袋', x: b.left + 3, y: b.top + 3, r: cr, corner: true },
+    { uid: 'p1', id: 1, isHole: false, name: '中上袋', x: cx, y: b.top - 2, r: sr, corner: false },
+    { uid: 'p2', id: 2, isHole: false, name: '右上袋', x: b.right - 3, y: b.top + 3, r: cr, corner: true },
+    { uid: 'p3', id: 3, isHole: false, name: '左下袋', x: b.left + 3, y: b.bottom - 3, r: cr, corner: true },
+    { uid: 'p4', id: 4, isHole: false, name: '中下袋', x: cx, y: b.bottom + 2, r: sr, corner: false },
+    { uid: 'p5', id: 5, isHole: false, name: '右下袋', x: b.right - 3, y: b.bottom - 3, r: cr, corner: true },
   ];
 }
 

@@ -50,14 +50,21 @@ export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
   const {
     ignoreBallId = -1,
     pocketPadding = 10,
+    minPocketDist = 0,
     ballPadding = 3.5,
     ignoreOverpasses = false,
     extraCircles = [],
     minCueDist = 0,
+    kitchenOnly = false,
   } = opts;
   const b = getPlayBounds(state);
-  if (x < b.left + radius + 6 || x > b.right - radius - 6) return false;
-  if (y < b.top + radius + 6 || y > b.bottom - radius - 6) return false;
+  if (x < b.left + radius + 5 || x > b.right - radius - 5) return false;
+  if (y < b.top + radius + 5 || y > b.bottom - radius - 5) return false;
+
+  if (kitchenOnly) {
+    const baulkX = b.left + b.width * 0.25;
+    if (x > baulkX + 0.5) return false;
+  }
 
   if (minCueDist > 0) {
     const cue = getCueBall(state);
@@ -68,7 +75,8 @@ export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
 
   for (const p of getAllPockets(state)) {
     const cr = getPocketCaptureRadius(state, p);
-    if (Math.hypot(x - p.x, y - p.y) < cr + radius + pocketPadding) return false;
+    const minReq = Math.max(cr + radius + pocketPadding, minPocketDist);
+    if (Math.hypot(x - p.x, y - p.y) < minReq) return false;
   }
   for (const ball of state.balls) {
     if (ball.pocketed || ball.id === ignoreBallId) continue;
@@ -85,10 +93,10 @@ export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
   return true;
 }
 
-export function isLegalCueSpot(state, x, y) {
+export function isLegalCueSpot(state, x, y, kitchenOnly = false) {
   const cue = getCueBall(state);
   const r = cue ? cue.r : CONST.BALL_R;
-  return isLegalCircleSpot(state, x, y, r, { ignoreBallId: 0 });
+  return isLegalCircleSpot(state, x, y, r, { ignoreBallId: 0, kitchenOnly: kitchenOnly || !!state.kitchenOnlyPlacement });
 }
 
 export function findSafeSpot(state, prefX, prefY, radius = CONST.BALL_R, opts = {}) {

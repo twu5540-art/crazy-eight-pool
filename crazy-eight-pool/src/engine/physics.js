@@ -258,7 +258,7 @@ export function processPocketEntry(state, events, ball, pocket) {
     tracker.pocketedGoldBall = true;
     tracker.pocketedBalls.push({ ball, pocketUid: pocket.uid, pocketName: pocket.name });
     const actorSide = state.sides[state.turn];
-    actorSide.mana += 4;
+    actorSide.mana += 3;
     drawCard(state, events, state.turn, '【财神金球】');
     drawCard(state, events, state.turn, '【财神金球】');
     // Also clears pending Loan Shark debts!
@@ -272,9 +272,9 @@ export function processPocketEntry(state, events, ball, pocket) {
       y: pocket.y,
       pocketName: pocket.name,
       title: `🌕 ${sideLabel(state, state.turn)}抢进财神金球！`,
-      subtitle: '+4 临时费 · 抽 2 牌 · 返还出杆权',
+      subtitle: '+3 临时费 · 抽 2 牌 · 返还出杆权',
     });
-    addLog(state, events, state.turn, `🌕 ${sideLabel(state, state.turn)}将【财神金球】打入 ${pocket.name}！立刻 +4 临时费 +2 牌！`);
+    addLog(state, events, state.turn, `🌕 ${sideLabel(state, state.turn)}将【财神金球】打入 ${pocket.name}！立刻 +3 临时费 +2 牌！`);
     return;
   }
 
@@ -802,7 +802,7 @@ export function stepPhysicsTick(state, events) {
       }
 
       if (bounced) {
-        // Apply sidespin cushion English: tangent vector = (ny, -nx)
+        // Apply bold sidespin cushion English: tangent vector = (ny, -nx)
         if (b.type === 'cue' && Math.abs(b.spinSide || 0) > 0.02) {
           const S = CONST.SPIN;
           const nl = Math.hypot(railNx, railNy) || 1;
@@ -811,7 +811,7 @@ export function stepPhysicsTick(state, events) {
           const tx = uyN;
           const ty = -uxN;
           const speed = Math.hypot(b.vx, b.vy);
-          const kick = b.spinSide * Math.max(4.5, speed * 0.55) * S.SIDE_CUSHION_FACTOR;
+          const kick = b.spinSide * Math.max(5.5, speed * 0.68) * S.SIDE_CUSHION_FACTOR;
           b.vx += tx * kick;
           b.vy += ty * kick;
           b.spinSide *= S.SIDE_CUSHION_LOSS;
@@ -955,20 +955,25 @@ export function stepPhysicsTick(state, events) {
     if (b.overpassRide) { anyMoving = true; continue; }
     if (isLaserSim && (b.type === 'eight' || b.type === 'cue' || b.type === 'gold_ball')) continue;
 
-    // Keep cue ball alive while post-hit follow/draw spin is still pulling it!
+    // Keep cue ball alive while post-hit follow/draw spin OR strong massé curve is still active!
     const activeFollowSpin =
       b.type === 'cue' &&
       tracker.firstHitBall !== null &&
-      Math.hypot(b.spinFollowVx || 0, b.spinFollowVy || 0) > 0.35 &&
+      Math.hypot(b.spinFollowVx || 0, b.spinFollowVy || 0) > 0.3 &&
       tracker.simElapsed < 9.0;
+    const activeMasse =
+      b.type === 'cue' &&
+      (b.massePower || 0) > 0.06 &&
+      Math.hypot(b.masseAx || 0, b.masseAy || 0) > 0.05 &&
+      tracker.simElapsed < 6.0;
 
     const sp = Math.hypot(b.vx, b.vy);
-    if (sp === 0 && !activeFollowSpin) continue;
+    if (sp === 0 && !activeFollowSpin && !activeMasse) continue;
 
     const mul = CONST.FRICTION_MUL * overtimeBrake;
     const newSp = Math.max(0, sp * mul - CONST.FRICTION_LIN);
 
-    if ((newSp < CONST.MIN_STOP_SPEED && !activeFollowSpin) || tracker.simElapsed > 13.0) {
+    if ((newSp < CONST.MIN_STOP_SPEED && !activeFollowSpin && !activeMasse) || tracker.simElapsed > 13.0) {
       let pulledByBH = false;
       if (state.blackHolePartyTurn && !isLaserSim && tracker.simElapsed <= 11.0) {
         for (const p of pockets) {

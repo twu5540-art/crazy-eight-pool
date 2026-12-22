@@ -95,55 +95,91 @@ export function createTableRenderer(canvas) {
   }
 
   function drawWoodFrame(state, theme) {
-    // Rich warm walnut & maple frame inspired by classic QQ Billiards
+    // Rich 3D beveled walnut & maple frame inspired by classic QQ Billiards
     const outerGrad = ctx.createLinearGradient(0, 0, 0, CONST.CANVAS_H);
-    outerGrad.addColorStop(0, '#a46434');
-    outerGrad.addColorStop(0.18, '#7c4520');
-    outerGrad.addColorStop(0.5, '#592e15');
-    outerGrad.addColorStop(0.84, '#7e4822');
-    outerGrad.addColorStop(1, '#4a2410');
-    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    outerGrad.addColorStop(0, '#c07a42');
+    outerGrad.addColorStop(0.14, '#925225');
+    outerGrad.addColorStop(0.5, '#683618');
+    outerGrad.addColorStop(0.86, '#8f4f24');
+    outerGrad.addColorStop(1, '#4c2410');
+    drawRoundedRect(14, 8, CONST.CANVAS_W - 28, CONST.CANVAS_H - 16, 26);
     ctx.fillStyle = outerGrad;
     ctx.fill();
 
-    // Subtle wood-grain horizontal highlights
+    // Rich wood-grain texture bands
     ctx.save();
-    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    drawRoundedRect(14, 8, CONST.CANVAS_W - 28, CONST.CANVAS_H - 16, 26);
     ctx.clip();
-    ctx.strokeStyle = 'rgba(255, 224, 178, 0.08)';
-    ctx.lineWidth = 2;
-    for (let y = 18; y < CONST.CANVAS_H - 12; y += 11) {
+    ctx.strokeStyle = 'rgba(255, 224, 178, 0.11)';
+    ctx.lineWidth = 2.2;
+    for (let y = 14; y < CONST.CANVAS_H - 8; y += 9) {
       ctx.beginPath();
-      ctx.moveTo(18, y);
-      ctx.bezierCurveTo(320, y + 4, 720, y - 4, CONST.CANVAS_W - 18, y);
+      ctx.moveTo(14, y);
+      ctx.bezierCurveTo(320, y + 5, 720, y - 5, CONST.CANVAS_W - 14, y);
       ctx.stroke();
     }
+    // Inner dark mahogany rail shadow bevel
+    ctx.strokeStyle = 'rgba(24, 10, 4, 0.55)';
+    ctx.lineWidth = 10;
+    drawRoundedRect(20, 14, CONST.CANVAS_W - 40, CONST.CANVAS_H - 28, 22);
+    ctx.stroke();
     ctx.restore();
 
     // Outer brass / special-effect rim
-    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    drawRoundedRect(14, 8, CONST.CANVAS_W - 28, CONST.CANVAS_H - 16, 26);
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = state.blackHolePartyTurn
       ? '#a78bfa'
       : state.blindBox
         ? '#c084fc'
-        : '#d4a359';
+        : '#dfb162';
     ctx.stroke();
 
-    // Brass decorative diamonds along top & bottom rails
-    ctx.fillStyle = '#f3d088';
+    // Corner bronze / leather guard plates (classic QQ Billiards parlor look!)
+    const corners = [
+      [14, 8, 1, 1],
+      [CONST.CANVAS_W - 14, 8, -1, 1],
+      [14, CONST.CANVAS_H - 8, 1, -1],
+      [CONST.CANVAS_W - 14, CONST.CANVAS_H - 8, -1, -1],
+    ];
+    for (const [cx, cy, sx, sy] of corners) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(sx, sy);
+      ctx.beginPath();
+      ctx.moveTo(0, 26);
+      ctx.quadraticCurveTo(0, 0, 26, 0);
+      ctx.lineTo(82, 0);
+      ctx.lineTo(66, 32);
+      ctx.lineTo(32, 66);
+      ctx.lineTo(0, 82);
+      ctx.closePath();
+      const cg = ctx.createLinearGradient(0, 0, 72, 72);
+      cg.addColorStop(0, '#5a3922');
+      cg.addColorStop(0.5, '#341e12');
+      cg.addColorStop(1, '#24130b');
+      ctx.fillStyle = cg;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#d4a359';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Brass decorative sighting diamonds along top & bottom rails
+    ctx.fillStyle = '#f8dfa0';
     const diamondXs = [210, 365, 675, 830];
     for (const dx of diamondXs) {
-      for (const dy of [30, CONST.CANVAS_H - 30]) {
+      for (const dy of [29, CONST.CANVAS_H - 29]) {
         ctx.save();
         ctx.translate(dx, dy);
         ctx.rotate(Math.PI / 4);
-        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
         ctx.restore();
       }
     }
 
-    // Inner cushion bevel
+    // Inner cushioned rail trim
     drawRoundedRect(
       CONST.BASE_LEFT - 14,
       CONST.BASE_TOP - 14,
@@ -153,8 +189,8 @@ export function createTableRenderer(canvas) {
     );
     ctx.fillStyle = theme.cushionInner;
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.58)';
     ctx.stroke();
 
     // Top-lit parlor felt radial gradient
@@ -168,10 +204,10 @@ export function createTableRenderer(canvas) {
     ctx.fillStyle = feltGrad;
     ctx.fillRect(CONST.BASE_LEFT, CONST.BASE_TOP, CONST.BASE_WIDTH, CONST.BASE_HEIGHT);
 
-    // Subtle inner shadow under cushions
+    // Subtle inner cushion drop shadow
     ctx.save();
-    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
-    ctx.lineWidth = 7;
+    ctx.strokeStyle = 'rgba(0,0,0,0.46)';
+    ctx.lineWidth = 8;
     ctx.strokeRect(CONST.BASE_LEFT + 2, CONST.BASE_TOP + 2, CONST.BASE_WIDTH - 4, CONST.BASE_HEIGHT - 4);
     ctx.restore();
   }
@@ -423,12 +459,23 @@ export function createTableRenderer(canvas) {
     ctx.lineWidth = 6.5;
     ctx.stroke();
 
-    // Lock status whisper near cue ball
+    // Lock status pill pinned cleanly at top center of rail (NEVER overlaps cue stick!)
     if (isHuman && locked) {
+      const pillText = `🔒 已锁线 · 力度 ${Math.round(power * 100)}%（左键/空格出杆 · 右键取消）`;
+      ctx.font = '800 12.5px sans-serif';
+      const tw = ctx.measureText(pillText).width + 26;
+      const px = CONST.TABLE_CX - tw / 2;
+      const py = 14;
+      drawRoundedRect(px, py, tw, 24, 12);
+      ctx.fillStyle = 'rgba(14, 10, 8, 0.9)';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
       ctx.fillStyle = '#fef08a';
-      ctx.font = '800 11px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`已锁线 · 力度 ${Math.round(power * 100)}%（左键/空格出杆 · 右键取消）`, cue.x, cue.y - cue.r - 16);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pillText, CONST.TABLE_CX, py + 12.5);
     }
 
     ctx.restore();
@@ -441,24 +488,37 @@ export function createTableRenderer(canvas) {
     if (cid === 'gold_ball') {
       const ok = isLegalCircleSpot(state, mouseX, mouseY, CONST.BALL_R, {
         minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+        minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
         pocketPadding: 18,
         ballPadding: 5,
       });
       const cue = getCueBall(state);
       ctx.save();
+      // Draw clipped pocket & cue exclusion zones so legal mid-table/rail zone is crystal clear!
+      ctx.beginPath();
+      ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
+      ctx.clip();
+      for (const p of allPockets) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, CONST.GOLD_BALL_MIN_POCKET_DIST, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.08)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.35)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([5, 5]);
+        ctx.stroke();
+      }
       if (cue && !cue.pocketed) {
-        // Show minimum distance ring around cue ball
         ctx.beginPath();
         ctx.arc(cue.x, cue.y, CONST.GOLD_BALL_MIN_CUE_DIST, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
         ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 6]);
         ctx.stroke();
-        ctx.setLineDash([]);
       }
+      ctx.setLineDash([]);
       ctx.beginPath();
       ctx.arc(mouseX, mouseY, CONST.BALL_R, 0, Math.PI * 2);
-      ctx.fillStyle = ok ? 'rgba(251, 191, 36, 0.6)' : 'rgba(239, 68, 68, 0.5)';
+      ctx.fillStyle = ok ? 'rgba(251, 191, 36, 0.72)' : 'rgba(239, 68, 68, 0.55)';
       ctx.fill();
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = ok ? '#fef08a' : '#ef4444';
@@ -841,14 +901,30 @@ export function createTableRenderer(canvas) {
         renderTargetingPreview(state, targeting, qqState.mouseX, qqState.mouseY, bounds, allPockets);
       }
 
-      // 6. Free Ball Placement Preview
+      // 6. Free Ball Placement Preview (with glowing Break Kitchen zone on Turn 1!)
       if (state.phase === 'placing' && !targeting && !state.privacyCurtain && isHumanTurn) {
         const cue = getCueBall(state);
         const r = cue ? cue.r : CONST.BALL_R;
-        const ok = isLegalCueSpot(state, qqState.mouseX, qqState.mouseY);
+        if (state.kitchenOnlyPlacement) {
+          const kitchenW = bounds.width * 0.25;
+          ctx.save();
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.10)';
+          ctx.fillRect(bounds.left, bounds.top, kitchenW, bounds.height);
+          ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(bounds.left + 1, bounds.top + 1, kitchenW - 1, bounds.height - 2);
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(167, 243, 208, 0.85)';
+          ctx.font = '800 13px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('开球自由区 · 点击放白球', bounds.left + kitchenW * 0.5, bounds.top + 26);
+          ctx.restore();
+        }
+        const ok = isLegalCueSpot(state, qqState.mouseX, qqState.mouseY, state.kitchenOnlyPlacement);
         ctx.save();
         ctx.beginPath(); ctx.arc(qqState.mouseX, qqState.mouseY, r, 0, Math.PI * 2);
-        ctx.fillStyle = ok ? 'rgba(255,255,255,0.72)' : 'rgba(239,68,68,0.5)'; ctx.fill();
+        ctx.fillStyle = ok ? 'rgba(255,255,255,0.82)' : 'rgba(239,68,68,0.5)'; ctx.fill();
         ctx.lineWidth = 2.5; ctx.strokeStyle = ok ? '#34d399' : '#ef4444'; ctx.stroke();
         ctx.restore();
       }
@@ -893,12 +969,12 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
 
-      // 10. Human QQ Billiards Aiming Overlay
+      // 10. Human QQ Billiards Aiming Overlay (preserves exact locked distance!)
       if (isHumanTurn && state.phase === 'aiming' && state.shotsRemaining > 0 && !targeting && !state.privacyCurtain) {
         const cue = getCueBall(state);
         if (cue && !cue.pocketed && (qqState.mouseInside || qqState.locked)) {
           const ghostDist = qqState.locked
-            ? 240
+            ? qqState.lockedDist
             : Math.max(cue.r * 2.2, Math.hypot(qqState.mouseX - cue.x, qqState.mouseY - cue.y));
           drawQQAimOverlay(state, cue, qqState.angle, qqState.power, qqState.locked, ghostDist, true);
         }
