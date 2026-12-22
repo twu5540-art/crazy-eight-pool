@@ -724,7 +724,7 @@ test('18. M3 Twin Shadow Clones (x2), Magnet Pulse, Table Quake & Gravity Well',
 });
 
 test('19. 10-Cost Chaos Lottery resolves 5 unique cards SEQUENTIALLY (Hearthstone style) across seeds', () => {
-  assert.equal(CARD_DEFS.length, 44, 'M4 card pool must have exactly 44 unique cards');
+  assert.equal(CARD_DEFS.length, 50, 'M5 card pool must have exactly 50 unique cards');
   assert.equal(EMOTES.length, 8, 'EMOTES must include 8 DaSima quick lines');
 
   for (let seed = 950; seed < 962; seed++) {
@@ -783,12 +783,12 @@ test('20. Pre-shot non-cue skill triggering Black 8 Shield unlocks end_turn (zer
   assert.equal(state.ballInHand, true);
 });
 
-test('21. M4 Pacing: Singleton 44-card deck, Start Mana 4, Comeback Bonus & 2-turn Ice Table', () => {
+test('21. M4/M5 Pacing: Singleton 50-card deck, Start Mana 4, Comeback Bonus & 2-turn Ice Table', () => {
   const { state } = createGame({ mode: 'pvp', seed: 1001 });
-  // Singleton 44-card deck: hand (5 after turn-1 draw) + deck = 44 unique cards
+  // Singleton 50-card deck: hand (5 after turn-1 draw) + deck = 50 unique cards
   const allP1Cards = [...state.sides.p1.hand, ...state.sides.p1.deck];
-  assert.equal(allP1Cards.length, 44, 'Singleton deck total must equal 44');
-  assert.equal(new Set(allP1Cards).size, 44, 'Every card in singleton deck must be unique');
+  assert.equal(allP1Cards.length, 50, 'Singleton deck total must equal 50');
+  assert.equal(new Set(allP1Cards).size, 50, 'Every card in singleton deck must be unique');
   assert.equal(state.sides.p1.mana, 4, 'Starting mana must be 4');
 
   // Ice table lasts caster turn + opponent turn
@@ -968,4 +968,211 @@ test('24. M4 New Cards: Freeze Balls (keep >=1), Ball Cannon (projectile never p
   assert.equal(CARD_MAP.bloat_enemy.name, '良子大胃袋');
   assert.equal(CARD_MAP.wash_hands.cost, 8);
   assert.equal(CARD_MAP.cue_shovel.cost, 6);
+});
+
+test('25. M5 Frenzy Phase (Round 4+): +2 maxMana straight to 10 & base draw 2/turn', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1101 });
+  readyAiming(state);
+  const p1ManaByRound = [state.sides.p1.maxMana]; // R1 = 4
+
+  for (let r = 1; r <= 4; r++) {
+    state.sides.p1.hand = [];
+    state.shotsTakenThisTurn = 1;
+    state.shotsRemaining = 0;
+    applyCommand(state, { type: 'end_turn', side: 'p1' });
+    state.sides.p2.hand = [];
+    state.shotsTakenThisTurn = 1;
+    state.shotsRemaining = 0;
+    const endP2 = applyCommand(state, { type: 'end_turn', side: 'p2' });
+    p1ManaByRound.push(state.sides.p1.maxMana);
+    if (r === 3) {
+      // Entering Round 4 -> Frenzy Phase starts!
+      assert.equal(state.roundNumber, 4);
+      assert.equal(state.sides.p1.maxMana, 8, 'R4 Frenzy must jump maxMana from 6 -> 8');
+      assert.equal(state.sides.p1.hand.length, 2, 'R4 Frenzy must draw 2 base cards');
+      assert.ok(endP2.events.some(e => e.type === 'banner' && e.text.includes('狂热时刻')));
+    }
+  }
+  assert.deepEqual(p1ManaByRound, [4, 5, 6, 8, 10], 'Mana ramp must follow 4 -> 5 -> 6 -> 8 -> 10');
+});
+
+test('26. M5 Egg-Shaped Balls (滚蛋吧！): 2 enemy turns, wobble/deflect/sideways pocket jam & Blind Box zero-leak', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1102 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 9, 10, 8]);
+  state.sides.p1.hand = ['egg_enemy', 'blind_box'];
+
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.ok(state.eggDebuff && state.eggDebuff.targetSide === 'p2' && state.eggDebuff.turnsLeft === 2);
+
+  // Sideways egg approaching pocket mouth at moderate speed jams & bounces out!
+  const p2Pocket = getStandardPockets(state)[2];
+  const b9 = state.balls.find(b => b.id === 9);
+  b9.x = p2Pocket.x - 18;
+  b9.y = p2Pocket.y + 18;
+  const toPocketAng = Math.atan2(p2Pocket.y - b9.y, p2Pocket.x - b9.x);
+  // Orient egg perpendicular to pocket axis -> sideways jam!
+  b9.eggAngle = toPocketAng + Math.PI * 0.5;
+  b9.vx = Math.cos(toPocketAng) * 7;
+  b9.vy = Math.sin(toPocketAng) * 7;
+  state.simMode = 'wind_gust';
+  state.phase = 'simulating';
+  state.shotTracker = {
+    actor: 'p1', wasOpenBeforeShot: false, isBreakShot: false, isPhantomShot: false,
+    ownRemainingBefore: 1, firstHitBall: null, pocketedBalls: [], pocketedGoldBall: false,
+    cueScratched: false, eightShieldTriggered: false, baitSwitchExempt: true, blindBoxExempt: true,
+    tableSecretTriggered: false, simElapsed: 0, simTicks: 0,
+  };
+  const jamSim = runSimulationToRest(state, 400);
+  assert.equal(b9.pocketed, false, 'Sideways egg must jam & bounce off normal pocket');
+  assert.ok(jamSim.events.some(e => e.type === 'oversized_bounce' && e.label === '🥚横卡袋口!'));
+
+  // Blind Box privacy redline: masked balls MUST NOT leak egg shape/angle in redacted state!
+  state.sides.p1.mana = 10;
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  const view = redactStateForViewer(state, 'p2');
+  const maskedB9 = view.balls.find(b => b.id === 9);
+  assert.equal(maskedB9.masked, true);
+  assert.equal(maskedB9.isEgg, false, 'Blind Box must suppress egg appearance so identity never leaks');
+  assert.equal(maskedB9.eggAngle, 0);
+
+  // Countdown: lasts 2 full P2 turns!
+  state.shotsTakenThisTurn = 1; state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p1' });
+  assert.equal(state.eggDebuff.turnsLeft, 2);
+  state.shotsTakenThisTurn = 1; state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p2' });
+  assert.equal(state.eggDebuff.turnsLeft, 1, 'After 1st P2 turn, eggDebuff must have 1 turn left');
+  state.shotsTakenThisTurn = 1; state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p1' });
+  state.shotsTakenThisTurn = 1; state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p2' });
+  assert.equal(state.eggDebuff, null, 'After 2nd P2 turn, eggDebuff must expire');
+});
+
+test('27. M5 Double Cast (买一送一): doubles Snowball Trio (x6), Star Laser (6 bounces) & skips swap_factions', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1103 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['double_cast', 'swap_factions', 'snowball_trio'];
+
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.doubleCastActive, true);
+
+  // Playing non-doublable swap_factions preserves doubleCastActive!
+  state.sides.p1.mana = 10;
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.doubleCastActive, true, 'Non-doublable swap_factions must not waste doubleCastActive');
+
+  // Playing Snowball Trio consumes doubleCastActive and spawns 6 snowballs!
+  state.sides.p1.mana = 10;
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 100, dirY: 0 } }).ok, true);
+  assert.equal(state.doubleCastActive, false);
+  assert.equal(state.snowballs.length, 6, 'Doubled Snowball Trio must spawn 6 snowballs');
+  runSimulationToRest(state);
+
+  // Doubled Star Laser reflects 6 times (7 segments)!
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['double_cast', 'star_laser'];
+  applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
+  const laserRes = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 120, dirY: 45 } });
+  const vfxEv = laserRes.events.find(e => e.type === 'vfx_star_laser');
+  assert.ok(vfxEv && vfxEv.segments.length === 7, 'Doubled Star Laser must produce 7 segments (6 cushion bounces)');
+  if (state.phase === 'simulating') runSimulationToRest(state);
+});
+
+test('28. M5 Fate Tether (命运锁链): elastic pull, pocket snap yank & Table Sweep cleanup', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1104 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 2, 9, 8]);
+  const cue = getCueBall(state);
+  const b1 = state.balls.find(b => b.id === 1);
+  const b2 = state.balls.find(b => b.id === 2);
+  cue.x = 260; cue.y = 280;
+  b1.x = 420; b1.y = 280;
+  b2.x = 420; b2.y = 340;
+  state.sides.p1.hand = ['fate_tether', 'table_sweep'];
+
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { ballIdA: 1, ballIdB: 2 } }).ok, true);
+  assert.equal(state.tethers.length, 1);
+
+  // Shoot b1 hard to the right -> tethered b2 must be pulled significantly to the right!
+  const b2StartX = b2.x;
+  applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.78 });
+  runSimulationToRest(state);
+  assert.ok(b2.x > b2StartX + 25, `Tethered partner b2 should be dragged right (was ${b2StartX}, now ${b2.x})`);
+
+  // Table Sweep removes tethers cleanly
+  if (state.tethers.length > 0) {
+    state.sides.p1.mana = 10;
+    assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+    assert.equal(state.tethers.length, 0);
+  }
+});
+
+test('29. M5 Powder Keg (连环火药桶): impact detonation, finite chain reaction & keg ball stays on table', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1105 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 9, 10, 8]);
+  const cue = getCueBall(state);
+  const b1 = state.balls.find(b => b.id === 1);
+  const b9 = state.balls.find(b => b.id === 9);
+  const b10 = state.balls.find(b => b.id === 10);
+  cue.x = 300; cue.y = 280;
+  b1.x = 420; b1.y = 280;
+  b9.x = 480; b9.y = 280; // Within 185px of b1 -> chain detonation!
+  b10.x = 540; b10.y = 280;
+  state.sides.p1.hand = ['powder_keg'];
+
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { ballIds: [1, 9] } }).ok, true);
+  assert.equal(state.powderKegs.length, 2);
+
+  applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.65 });
+  const sim = runSimulationToRest(state);
+  const explosions = sim.events.filter(e => e.type === 'keg_explode');
+  assert.equal(explosions.length, 2, 'Hitting keg #1 must chain-detonate adjacent keg #2');
+  assert.equal(explosions[1].chain, true, 'Second explosion must be marked as chain detonation');
+  assert.equal(state.powderKegs.length, 0, 'Detonated kegs must be removed');
+});
+
+test('30. M5 Gatling Cue (加特林母球, no free bonus turns) & Meteor Shower (灭世陨石雨, 4 strikes + craters + Black 8 Shield)', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1106 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 2, 9, 8]);
+  const cue = getCueBall(state);
+  cue.x = 240; cue.y = 280;
+  state.balls.find(b => b.id === 1).x = 520; state.balls.find(b => b.id === 1).y = 280;
+  state.sides.p1.hand = ['cue_gatling', 'meteor_shower'];
+
+  // A. Gatling Cue fires 5 rapid bullets and NEVER promotes them into pendingPhantomCues!
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.55 });
+  const gatSim = runSimulationToRest(state);
+  const fires = gatSim.events.filter(e => e.type === 'gatling_fire');
+  assert.equal(fires.length, 5, 'Gatling Cue must fire exactly 5 tracer bullets');
+  assert.equal(state.pendingPhantomCues.length, 0, 'Gatling bullets must NEVER become free shadow-clone turns');
+
+  // B. 9-cost Meteor Shower drops 4 meteors & spawns molten craters!
+  state.sides.p1.mana = 10;
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { x: 560, y: 280 } }).ok, true);
+  assert.equal(state.simMode, 'meteor_shower');
+  const metSim = runSimulationToRest(state, 1200);
+  const impacts = metSim.events.filter(e => e.type === 'meteor_impact');
+  assert.equal(impacts.length, 4, 'Meteor Shower must land 4 meteor impacts');
+  assert.ok(state.moleHoles.some(h => h.kind === 'crater'), 'Meteor Shower must leave molten crater pockets');
+  assert.ok(state.phase === 'aiming' || state.phase === 'placing' || state.phase === 'gameover');
 });

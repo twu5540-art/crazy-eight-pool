@@ -1,4 +1,4 @@
-// 44 Skill Cards (1 copy each = 44-card singleton deck) + Pure State Query Helpers
+// 50 Skill Cards (1 copy each = 50-card singleton deck) + Pure State Query Helpers
 import { CONST } from './constants.js';
 
 export const CARD_DEFS = [
@@ -105,6 +105,24 @@ export const CARD_DEFS = [
     shortDesc: '白球扇形同时放出3颗暴走雪球',
     fullDesc: '从白球朝选定方向呈±25°扇形一口气放出3颗巨型暴走雪球！雪球互撞弹射越滚越大暴力清场（免洗袋）。',
   },
+  {
+    id: 'fate_tether', name: '命运锁链', cost: 3, category: 'toy', catLabel: '物理玩具',
+    target: 'fate_tether', icon: '⛓️', requiresFaction: false,
+    shortDesc: '光链拴2球（2轮 · 弹性互拽）',
+    fullDesc: '点选任意2颗彩球或黑8用高弹光链拴一起（持续2轮，上限2条）：一动双拽甩飞、一杆双响、拴冰球防进袋，任一进袋临终拖拽后断开！',
+  },
+  {
+    id: 'powder_keg', name: '连环火药桶', cost: 4, category: 'toy', catLabel: '物理玩具',
+    target: 'powder_keg', icon: '🧨', requiresFaction: false,
+    shortDesc: '选≤2彩球装雷 · 撞击连锁引爆',
+    fullDesc: '点选台面最多2颗普通彩球装上火药桶（上限4颗）：任意球撞击即爆185px超强冲击波炸飞群球（火药球留存不帮敌清球），邻雷可触发连环爆！',
+  },
+  {
+    id: 'meteor_shower', name: '灭世陨石雨', cost: 9, category: 'toy', catLabel: '物理大招',
+    target: 'meteor_shower', icon: '☄️', requiresFaction: false,
+    shortDesc: '连砸4颗陨石轰飞群球并砸出球坑',
+    fullDesc: '9费天灾大招！选定轰炸中心区，连续砸落4颗炽热陨石（避开白球正脸）：每颗炸飞175px群球并砸出1个1耐久熔岩陨石坑（合法球袋）！',
+  },
 
   // 【二、球数暴走与规则掀桌系（6张）】
   {
@@ -210,6 +228,24 @@ export const CARD_DEFS = [
     target: 'star_laser', icon: '⚡', requiresFaction: true,
     shortDesc: '白球射细激光·3折反弹收割≤4',
     fullDesc: '定花色后可用：从白球选方向射出细激光，撞库边反射3次！光束内最多4颗己球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
+  },
+  {
+    id: 'double_cast', name: '买一送一', cost: 2, category: 'troll', catLabel: '联动增幅',
+    target: 'none', icon: '🪞', requiresFaction: false,
+    shortDesc: '本回合下张牌效果双倍狂暴',
+    fullDesc: '激活双倍连招态：本回合你打出的下一张技能牌触发双倍狂暴效果（如6雪球、10连发加特林、4影分身、6折激光、双倍持续等；不消耗于大乐透/乾坤/金盆洗手）！',
+  },
+  {
+    id: 'egg_enemy', name: '滚蛋吧！', cost: 3, category: 'troll', catLabel: '搞心态',
+    target: 'none', icon: '🥚', requiresFaction: true,
+    shortDesc: '敌球变摇摆鸡蛋（2个敌回合）',
+    fullDesc: '定花色且非盲盒可用，持续2个敌方回合：对手全部彩球变成鸡蛋！撞击蛋侧偏折、滚动S型蛇皮扭动、横撞普通袋口易磕弹（黑洞无视）。',
+  },
+  {
+    id: 'cue_gatling', name: '加特林母球', cost: 7, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '🔫', requiresFaction: false,
+    shortDesc: '出杆连射5发幽灵弹丸扫射开路',
+    fullDesc: '本杆出杆瞬间，除白球正常行进外，从发射点沿瞄准线哒哒哒连射5发高速幽灵弹丸扫障补刀（免洗袋、不计过热、弹2次消散）！',
   },
 
   // 【四、赌场豪赌与公共争夺系（4张）】
@@ -349,7 +385,8 @@ export function getAllPockets(state) {
     uid: `h${h.id}`,
     id: h.id,
     isHole: true,
-    name: `地洞#${idx + 1}`,
+    kind: h.kind || 'mole',
+    name: h.kind === 'crater' ? `陨石坑#${idx + 1}` : `地洞#${idx + 1}`,
     x: h.x,
     y: h.y,
     r: h.r,
@@ -451,6 +488,23 @@ export function getEffectiveCardCost(state, side, cardDef) {
 export function isBloatedBall(state, ball) {
   if (!state || !state.bloatDebuff || ball.type !== 'object') return false;
   return getBallOwner(state, ball) === state.bloatDebuff.targetSide;
+}
+
+export function isEggBall(state, ball) {
+  if (!state || !state.eggDebuff || state.eggDebuff.turnsLeft <= 0) return false;
+  if (!ball || ball.pocketed || ball.type !== 'object') return false;
+  // Blind Box privacy redline: never reveal egg identity while masked!
+  if (isMaskedBall(state, ball)) return false;
+  return getBallOwner(state, ball) === state.eggDebuff.targetSide;
+}
+
+export function isPowderKegBall(state, ball) {
+  if (!ball || !state || !state.powderKegs || state.powderKegs.length === 0) return false;
+  return state.powderKegs.some(k => k.ballId === ball.id);
+}
+
+export function isFrenzyRound(state) {
+  return !!(state && (state.roundNumber || 1) >= CONST.FRENZY_START_ROUND);
 }
 
 export function isMaskedBall(state, ball) {

@@ -301,6 +301,34 @@ export function createSfx() {
       });
     },
 
+    playGatling() {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(520 + Math.random() * 140, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.045);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      osc.connect(gain).connect(c.destination);
+      osc.start(now); osc.stop(now + 0.055);
+    },
+
+    playMeteor() {
+      const c = ensure(); if (!c) return;
+      const now = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(24, now + 0.42);
+      gain.gain.setValueAtTime(0.32, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(gain).connect(c.destination);
+      osc.start(now); osc.stop(now + 0.46);
+    },
+
     playByName(name) {
       if (!name) return;
       const map = {
@@ -316,6 +344,8 @@ export function createSfx() {
         shatter: () => this.playShatter(),
         tornado: () => this.playTornado(),
         freeze: () => this.playFreeze(),
+        gatling: () => this.playGatling(),
+        meteor: () => this.playMeteor(),
       };
       if (map[name]) map[name]();
     },

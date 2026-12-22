@@ -11,9 +11,11 @@ import {
   getPlayBounds,
   getPocketCaptureRadius,
   isBloatedBall,
+  isEggBall,
   isFrozenBall,
   isMatchPoint,
   isOpenTable,
+  isPowderKegBall,
   isSnookerActive,
 } from '../../engine/cards.js';
 import {
@@ -220,9 +222,25 @@ export function createTableRenderer(canvas) {
     ctx.restore();
   }
 
+  function traceEggPath(r) {
+    // True asymmetric egg contour: slightly pointed right tip (+1.34r), rounder left base (-1.18r)
+    const rxFront = r * 1.34;
+    const rxBack = r * 1.18;
+    const ry = r * 0.80;
+    ctx.beginPath();
+    ctx.moveTo(rxFront, 0);
+    ctx.bezierCurveTo(rxFront * 0.92, ry * 0.72, rxBack * 0.25, ry * 1.06, -rxBack * 0.35, ry * 0.98);
+    ctx.bezierCurveTo(-rxBack * 0.98, ry * 0.88, -rxBack, ry * 0.42, -rxBack, 0);
+    ctx.bezierCurveTo(-rxBack, -ry * 0.42, -rxBack * 0.98, -ry * 0.88, -rxBack * 0.35, -ry * 0.98);
+    ctx.bezierCurveTo(rxBack * 0.25, -ry * 1.06, rxFront * 0.92, -ry * 0.72, rxFront, 0);
+    ctx.closePath();
+  }
+
   function drawBall(state, b, elevated) {
     const masked = b.masked || b.type === 'masked';
     const bloated = !masked && isBloatedBall(state, b);
+    const isEgg = !masked && (b.isEgg || isEggBall(state, b));
+    const isKeg = !!(b.powderKeg || isPowderKegBall(state, b));
     const timid = !masked && b.type === 'eight' && state.timidEight && state.timidEight.roundsLeft > 0;
     const drawR = elevated ? b.r * 1.15 : b.r;
     const yLift = elevated ? -10 : 0;
@@ -231,11 +249,21 @@ export function createTableRenderer(canvas) {
 
     ctx.save();
 
-    // Soft parlor drop shadow
-    ctx.beginPath();
-    ctx.arc(b.x + (elevated ? 6 : 2.5), b.y + (elevated ? 10 : 3.5), drawR, 0, Math.PI * 2);
-    ctx.fillStyle = elevated ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.42)';
-    ctx.fill();
+    // Soft parlor drop shadow (oval if Egg!)
+    if (isEgg) {
+      ctx.save();
+      ctx.translate(b.x + (elevated ? 6 : 2.5), b.y + (elevated ? 10 : 3.5));
+      ctx.rotate(b.eggAngle || 0);
+      traceEggPath(drawR);
+      ctx.fillStyle = elevated ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.42)';
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(b.x + (elevated ? 6 : 2.5), b.y + (elevated ? 10 : 3.5), drawR, 0, Math.PI * 2);
+      ctx.fillStyle = elevated ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.42)';
+      ctx.fill();
+    }
 
     // Active Cue Form aura
     if (b.type === 'cue' && state.activeCueCard) {
@@ -248,7 +276,9 @@ export function createTableRenderer(canvas) {
               ? '#22d3ee'
               : state.activeCueCard === 'cue_magnet'
                 ? '#f472b6'
-                : '#a78bfa';
+                : state.activeCueCard === 'cue_gatling'
+                  ? '#f59e0b'
+                  : '#a78bfa';
       ctx.beginPath();
       ctx.arc(bx, by, drawR + 5 + Math.sin(animTime * 9) * 2, 0, Math.PI * 2);
       ctx.strokeStyle = col;
@@ -315,28 +345,75 @@ export function createTableRenderer(canvas) {
       ctx.restore();
     }
 
-    // Ball body (True 3D Quaternion Rolling Surface!)
-    ctx.beginPath();
-    ctx.arc(bx, by, drawR, 0, Math.PI * 2);
-    ctx.save();
-    ctx.clip();
-    ball3D.draw3DBallSurface(ctx, state, b, bx, by, drawR, animTime, masked, timid);
-    ctx.restore();
+    // Powder Keg flashing hazard aura (连环火药桶)
+    if (isKeg) {
+      const kegPulse = Math.sin(animTime * 13) * 2;
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR + 5.5 + kegPulse, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.8;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
-    // Rim
-    ctx.beginPath();
-    ctx.arc(bx, by, drawR, 0, Math.PI * 2);
-    ctx.lineWidth = masked ? 2 : b.type === 'eight' || b.type === 'gold_ball' ? 2 : b.isExtra ? 1.8 : 1;
-    ctx.strokeStyle = masked
-      ? '#c084fc'
-      : b.type === 'gold_ball'
-        ? '#fef08a'
-        : b.type === 'eight'
-          ? '#fbbf24'
-          : b.isExtra
-            ? '#fde047'
-            : 'rgba(0,0,0,0.4)';
-    ctx.stroke();
+    // Ball body (Egg-shaped contour when Egg-cursed, else True 3D Quaternion Rolling Sphere!)
+    if (isEgg) {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(b.eggAngle || 0);
+      traceEggPath(drawR);
+      ctx.save();
+      ctx.clip();
+      ball3D.draw3DBallSurface(ctx, state, b, 0, 0, drawR * 1.24, animTime, false, false);
+      // Warm eggshell tint + cute subtle speckles so egg shape reads at a glance!
+      ctx.fillStyle = 'rgba(254, 243, 199, 0.24)';
+      ctx.fillRect(-drawR * 1.5, -drawR * 1.5, drawR * 3, drawR * 3);
+      ctx.fillStyle = 'rgba(180, 120, 60, 0.26)';
+      ctx.beginPath(); ctx.arc(drawR * 0.45, -drawR * 0.22, 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(-drawR * 0.55, drawR * 0.28, 1.7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(drawR * 0.12, drawR * 0.42, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      // Eggshell rim
+      traceEggPath(drawR);
+      ctx.lineWidth = 2.0;
+      ctx.strokeStyle = '#fef3c7';
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR, 0, Math.PI * 2);
+      ctx.save();
+      ctx.clip();
+      ball3D.draw3DBallSurface(ctx, state, b, bx, by, drawR, animTime, masked, timid);
+      ctx.restore();
+
+      // Rim
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR, 0, Math.PI * 2);
+      ctx.lineWidth = masked ? 2 : b.type === 'eight' || b.type === 'gold_ball' ? 2 : b.isExtra ? 1.8 : 1;
+      ctx.strokeStyle = masked
+        ? '#c084fc'
+        : b.type === 'gold_ball'
+          ? '#fef08a'
+          : b.type === 'eight'
+            ? '#fbbf24'
+            : b.isExtra
+              ? '#fde047'
+              : 'rgba(0,0,0,0.4)';
+      ctx.stroke();
+    }
+
+    // Powder Keg floating fuse spark badge
+    if (isKeg) {
+      ctx.save();
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🧨', bx + drawR * 0.72, by - drawR * 0.78 + Math.sin(animTime * 10) * 1.5);
+      ctx.restore();
+    }
 
     // Non-rolling overlays (Blind Box '?' and Timid Black 8 face stay readable upright!)
     if (masked) {
@@ -626,7 +703,10 @@ export function createTableRenderer(canvas) {
         const dx = mouseX - cue.x;
         const dy = mouseY - cue.y;
         const baseAng = Math.atan2(dy, dx);
-        const offsets = cid === 'snowball_trio' ? [-0.44, 0, 0.44] : [0];
+        const dbl = !!state.doubleCastActive;
+        const offsets = cid === 'snowball_trio'
+          ? (dbl ? [-0.58, -0.35, -0.12, 0.12, 0.35, 0.58] : [-0.44, 0, 0.44])
+          : (dbl ? [-0.24, 0.24] : [0]);
         ctx.save();
         for (const off of offsets) {
           const ux = Math.cos(baseAng + off);
@@ -640,9 +720,10 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
     } else if (cid === 'paint_bomb') {
-      const { own, allCovered } = getPaintBombTargets(state, state.turn, mouseX, mouseY);
+      const bombR = CONST.PAINT_BOMB_R * (state.doubleCastActive ? 1.42 : 1);
+      const { own, allCovered } = getPaintBombTargets(state, state.turn, mouseX, mouseY, bombR);
       ctx.save();
-      ctx.beginPath(); ctx.arc(mouseX, mouseY, CONST.PAINT_BOMB_R, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(mouseX, mouseY, bombR, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(251, 191, 36, 0.16)'; ctx.fill();
       ctx.lineWidth = 2.5; ctx.strokeStyle = '#fbbf24'; ctx.setLineDash([8, 6]); ctx.stroke(); ctx.setLineDash([]);
       if (blindActive) {
@@ -667,7 +748,10 @@ export function createTableRenderer(canvas) {
         const dy = mouseY - cue.y;
         const dirX = Math.hypot(dx, dy) >= 2 ? dx : 100;
         const dirY = Math.hypot(dx, dy) >= 2 ? dy : 0;
-        const res = getStarLaserTargets(state, state.turn, dirX, dirY);
+        const res = getStarLaserTargets(state, state.turn, dirX, dirY, {
+          maxBounces: state.doubleCastActive ? 6 : CONST.LASER_MAX_BOUNCES,
+          maxHarvest: state.doubleCastActive ? 6 : 4,
+        });
         drawBouncingLaserSegments(res.segments, CONST.LASER_HALF_W, 'rgba(34, 211, 238, 0.16)', 'rgba(34, 211, 238, 0.9)');
         ctx.save();
         if (blindActive) {
@@ -818,6 +902,79 @@ export function createTableRenderer(canvas) {
       ctx.strokeStyle = '#f0abfc';
       ctx.lineWidth = 2.5;
       ctx.stroke();
+      ctx.restore();
+    } else if (cid === 'fate_tether') {
+      const firstId = targeting.selectedBallIds && targeting.selectedBallIds[0];
+      const firstBall = firstId != null ? state.balls.find(b => b.id === firstId && !b.pocketed) : null;
+      ctx.save();
+      for (const b of state.balls) {
+        if (b.pocketed || (b.type !== 'object' && b.type !== 'eight')) continue;
+        const isFirst = firstBall && b.id === firstBall.id;
+        const hover = Math.hypot(mouseX - b.x, mouseY - b.y) <= b.r + 14;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + (isFirst ? 8 : hover ? 7 : 4), 0, Math.PI * 2);
+        ctx.strokeStyle = isFirst ? '#f472b6' : hover ? '#22d3ee' : 'rgba(244, 114, 182, 0.55)';
+        ctx.lineWidth = isFirst || hover ? 3.5 : 2;
+        ctx.stroke();
+      }
+      if (firstBall) {
+        ctx.beginPath();
+        ctx.moveTo(firstBall.x, firstBall.y);
+        ctx.lineTo(mouseX, mouseY);
+        ctx.strokeStyle = '#f472b6';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([8, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    } else if (cid === 'powder_keg') {
+      const selSet = new Set(targeting.selectedBallIds || []);
+      ctx.save();
+      for (const b of state.balls) {
+        if (b.pocketed || b.type !== 'object' || b.powderKeg || isPowderKegBall(state, b)) continue;
+        const selected = selSet.has(b.id);
+        const hover = Math.hypot(mouseX - b.x, mouseY - b.y) <= b.r + 14;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r + (selected ? 8 : hover ? 7 : 4), 0, Math.PI * 2);
+        ctx.strokeStyle = selected ? '#ef4444' : hover ? '#fb923c' : 'rgba(239, 68, 68, 0.5)';
+        ctx.lineWidth = selected ? 3.5 : 2;
+        ctx.stroke();
+        if (selected) {
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, CONST.KEG_BLAST_R, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.28)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 6]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#fecaca';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('🧨装雷', b.x, b.y - b.r - 9);
+        }
+      }
+      ctx.restore();
+    } else if (cid === 'meteor_shower') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, CONST.METEOR_BLAST_R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, 26 + Math.sin(animTime * 9) * 3, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '900 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`☄️ 陨石轰炸区（${state.doubleCastActive ? 6 : CONST.METEOR_COUNT}颗）`, mouseX, mouseY - 34);
       ctx.restore();
     } else if (cid === 'table_quake') {
       const dx = mouseX - CONST.TABLE_CX;
@@ -1064,6 +1221,16 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
 
+      // Double Cast active neon aura (买一送一)
+      if (state.doubleCastActive) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(244, 114, 182, ${0.55 + Math.sin(animTime * 10) * 0.28})`;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(bounds.left + 3, bounds.top + 3, bounds.width - 6, bounds.height - 6);
+        drawBadge(bounds.left + 72, bounds.top - 22, '🪞下张双倍', '#f472b6');
+        ctx.restore();
+      }
+
       // Super Bounce neon rail glow (弹力球狂欢)
       if (state.superBounceTurn) {
         ctx.save();
@@ -1163,24 +1330,27 @@ export function createTableRenderer(canvas) {
         }
 
         if (p.isHole) {
+          const isCrater = p.kind === 'crater';
           ctx.save();
           ctx.beginPath(); ctx.arc(p.x, p.y, capR + 7, 0, Math.PI * 2);
-          ctx.fillStyle = '#78350f'; ctx.fill();
-          ctx.lineWidth = 2; ctx.strokeStyle = '#d97706'; ctx.stroke();
+          ctx.fillStyle = isCrater ? '#7c2d12' : '#78350f'; ctx.fill();
+          ctx.lineWidth = isCrater ? 3 : 2;
+          ctx.strokeStyle = isCrater ? '#f97316' : '#d97706';
+          ctx.stroke();
           ctx.restore();
         }
 
         // Pocket rim + deep dark drop
         ctx.beginPath();
         ctx.arc(p.x, p.y, capR, 0, Math.PI * 2);
-        ctx.fillStyle = state.blackHolePartyTurn ? '#090314' : p.isHole ? '#1c1008' : '#050608';
+        ctx.fillStyle = state.blackHolePartyTurn ? '#090314' : p.isHole ? (p.kind === 'crater' ? '#2a0905' : '#1c1008') : '#050608';
         ctx.fill();
         ctx.lineWidth = 2.5;
-        ctx.strokeStyle = state.blackHolePartyTurn ? '#a78bfa' : p.isHole ? '#f59e0b' : '#2a1a12';
+        ctx.strokeStyle = state.blackHolePartyTurn ? '#a78bfa' : p.isHole ? (p.kind === 'crater' ? '#fb923c' : '#f59e0b') : '#2a1a12';
         ctx.stroke();
 
         if (p.isHole) {
-          drawBadge(p.x, p.y - capR - 11, `×${p.usesLeft}`, '#f59e0b');
+          drawBadge(p.x, p.y - capR - 11, p.kind === 'crater' ? `☄️×${p.usesLeft}` : `×${p.usesLeft}`, p.kind === 'crater' ? '#f97316' : '#f59e0b');
         }
 
         const linkedPortal = state.portals.find(pt => pt.uidA === p.uid || pt.uidB === p.uid);
@@ -1316,6 +1486,31 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
 
+      // 6b. M5 Fate Tethers elastic glowing chains (命运锁链)
+      if (state.tethers && state.tethers.length > 0) {
+        for (const t of state.tethers) {
+          const bA = state.balls.find(b => b.id === t.ballIdA && !b.pocketed);
+          const bB = state.balls.find(b => b.id === t.ballIdB && !b.pocketed);
+          if (!bA || !bB) continue;
+          const dist = Math.hypot(bB.x - bA.x, bB.y - bA.y);
+          const stretched = dist > t.restLen;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(bA.x, bA.y);
+          ctx.lineTo(bB.x, bB.y);
+          ctx.strokeStyle = stretched ? 'rgba(244, 63, 94, 0.85)' : 'rgba(244, 114, 182, 0.65)';
+          ctx.lineWidth = stretched ? 4.5 : 3;
+          ctx.setLineDash(stretched ? [10, 4] : [6, 6]);
+          ctx.lineDashOffset = -animTime * (stretched ? 55 : 22);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const mx = (bA.x + bB.x) * 0.5;
+          const my = (bA.y + bB.y) * 0.5;
+          drawBadge(mx, my - 10, `⛓️${t.roundsLeft}`, stretched ? '#f43f5e' : '#f472b6');
+          ctx.restore();
+        }
+      }
+
       // 7. Ground Balls
       for (const b of state.balls) {
         if (b.pocketed || b.overpassRide) continue;
@@ -1326,6 +1521,20 @@ export function createTableRenderer(canvas) {
       // 7b. Shadow-Clone Phantom Cue Balls (flying, pending bonus shots, and active phantom shooter!)
       const drawPhantomBall = (pc, isNextToShoot = false, badgeIdx = 0) => {
         ctx.save();
+        if (pc.isBullet) {
+          // Gatling glowing golden-orange tracer round!
+          const glow = ctx.createRadialGradient(pc.x, pc.y, 1, pc.x, pc.y, pc.r + 10);
+          glow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+          glow.addColorStop(0.5, 'rgba(249, 115, 22, 0.6)');
+          glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r + 10, 0, Math.PI * 2);
+          ctx.fillStyle = glow; ctx.fill();
+          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r, 0, Math.PI * 2);
+          ctx.fillStyle = '#fef08a'; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = '#f97316'; ctx.stroke();
+          ctx.restore();
+          return;
+        }
         const glow = ctx.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, pc.r + 14);
         glow.addColorStop(0, 'rgba(34, 211, 238, 0.9)');
         glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
@@ -1431,6 +1640,41 @@ export function createTableRenderer(canvas) {
           ctx.restore();
         }
         ctx.restore();
+      }
+
+      // 9c. M5 Incoming Meteor Shower Impact Reticles (灭世陨石雨)
+      if (state.meteorShower && state.meteorShower.active && Array.isArray(state.meteorShower.strikes)) {
+        for (const st of state.meteorShower.strikes) {
+          if (st.impacted) continue;
+          const progress = Math.max(0, Math.min(1, 1 - (st.delay || 0) / 0.85));
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(st.x, st.y, CONST.METEOR_BLAST_R * 0.55 * (1.2 - progress * 0.6), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(249, 115, 22, ${0.45 + progress * 0.5})`;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([8, 5]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // Falling fiery meteor head approaching impact point
+          const fallOffset = Math.max(0, (st.delay || 0) * 260);
+          const mx = st.x + fallOffset * 0.45;
+          const my = st.y - fallOffset;
+          ctx.beginPath();
+          ctx.moveTo(mx + 35, my - 55);
+          ctx.lineTo(mx, my);
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.8)';
+          ctx.lineWidth = 8;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(mx, my, 12, 0, Math.PI * 2);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill();
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       // 10. Human QQ Billiards Aiming Overlay (supports real cue & free shadow-clone phantom shots!)

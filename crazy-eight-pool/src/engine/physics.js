@@ -12,9 +12,11 @@ import {
   getPlayBounds,
   getPocketCaptureRadius,
   isBloatedBall,
+  isEggBall,
   isFrozenBall,
   isMaskedBall,
   isOpenTable,
+  isPowderKegBall,
   sideLabel,
 } from './cards.js';
 import {
@@ -25,10 +27,13 @@ import {
   cleanupOrphanedLinks,
   clearCueSpin,
   computeSafeEjectVector,
+  detonatePowderKeg,
   drawCard,
   emit,
   findSafeSpot,
+  isLegalCircleSpot,
   revealSingleBlindBall,
+  snapTethersForBall,
   tryTriggerSecretMatryoshka,
   tryTriggerSecretSwap,
   tryTriggerSecretWeld,
@@ -107,8 +112,10 @@ function triggerShovelImpactBlast(state, events, hitX, hitY, inUx, inUy, inSpeed
   const tracker = state.shotTracker;
   tracker.shovelTriggered = true;
 
-  const reach = CONST.SHOVEL_FAN_REACH;
-  const cosHalf = Math.cos(CONST.SHOVEL_FAN_HALF_ANGLE);
+  const doubled = !!state.activeCueDoubled;
+  const reach = CONST.SHOVEL_FAN_REACH * (doubled ? 1.25 : 1);
+  const maxShatter = doubled ? 5 : CONST.SHOVEL_MAX_SHATTER;
+  const cosHalf = Math.cos(CONST.SHOVEL_FAN_HALF_ANGLE * (doubled ? 1.15 : 1));
   // Massively punchier knockback speed so remaining balls fly dramatically!
   const baseSpeed = Math.min(CONST.MAX_BALL_SPEED * 0.98, Math.max(29, inSpeed * 1.48));
   const actor = state.turn;
@@ -140,7 +147,7 @@ function triggerShovelImpactBlast(state, events, hitX, hitY, inUx, inUy, inSpeed
 
   for (const item of fanBalls) {
     const b = item.ball;
-    if (shatteredCount >= CONST.SHOVEL_MAX_SHATTER) break;
+    if (shatteredCount >= maxShatter) break;
     if (b.type !== 'object' || isFrozenBall(state, b)) continue;
 
     let canShatter = false;
@@ -169,6 +176,8 @@ function triggerShovelImpactBlast(state, events, hitX, hitY, inUx, inUy, inSpeed
     b.vy = 0;
     clearCueSpin(b);
     b.overpassRide = null;
+    snapTethersForBall(state, events, b, { x: b.x, y: b.y });
+    if (isPowderKegBall(state, b)) detonatePowderKeg(state, events, b);
     shatteredIds.add(b.id);
     shatteredCount++;
 
@@ -269,7 +278,7 @@ export function processPocketEntry(state, events, ball, pocket) {
     return;
   }
 
-  // 3. Oversized check (Giant Bowling Ball / Bloated enemy balls bounce safely off normal pockets & holes)
+  // 3. Oversized & Egg-Shape check (Giant Bowling / Bloated bounce; Egg sideways pocket jam!)
   if (!state.blackHolePartyTurn) {
     if (ball.type === 'cue' && state.activeCueCard === 'cue_bowling') {
       bounceOversizedFromPocket(state, events, ball, pocket, '保龄球太大!');
@@ -278,6 +287,16 @@ export function processPocketEntry(state, events, ball, pocket) {
     if (isBloatedBall(state, ball)) {
       bounceOversizedFromPocket(state, events, ball, pocket, '太胖卡住!');
       return;
+    }
+    if (isEggBall(state, ball)) {
+      const pAng = Math.atan2(pocket.y - ball.y, pocket.x - ball.x);
+      const align = Math.abs(Math.cos((ball.eggAngle || 0) - pAng));
+      const sp = Math.hypot(ball.vx, ball.vy);
+      if (align < CONST.EGG_POCKET_JAM_COS && sp < CONST.EGG_POCKET_JAM_MAX_SPEED) {
+        ball.eggAngle = ((ball.eggAngle || 0) + 0.65) % (Math.PI * 2);
+        bounceOversizedFromPocket(state, events, ball, pocket, '🥚横卡袋口!');
+        return;
+      }
     }
   }
 
@@ -320,6 +339,10 @@ export function processPocketEntry(state, events, ball, pocket) {
   }
 
   // 7. Legally pocket the ball!
+  snapTethersForBall(state, events, ball, pocket);
+  if (isPowderKegBall(state, ball)) {
+    detonatePowderKeg(state, events, ball);
+  }
   ball.pocketed = true;
   ball.vx = 0;
   ball.vy = 0;
@@ -405,7 +428,7 @@ export function processPocketEntry(state, events, ball, pocket) {
       }
     }
 
-    // Call Pocket immediate jackpot (+4 mana + 2 cards)
+    // Call Pocket immediate jackpot (+4 mana + 2 cards; doubled -> +6 mana + 3 cards!)
     if (
       state.simMode === 'shot' &&
       state.callPocketBet &&
@@ -414,17 +437,21 @@ export function processPocketEntry(state, events, ball, pocket) {
     ) {
       state.callPocketBet.resolved = true;
       state.callPocketBet.won = true;
+      const dbl = !!state.callPocketBet.doubled;
+      const mReward = dbl ? 6 : 4;
+      const dReward = dbl ? 3 : 2;
       const actorSide = state.sides[state.turn];
-      actorSide.mana += 4;
-      drawCard(state, events, state.turn, '【叫袋梭哈】');
-      drawCard(state, events, state.turn, '【叫袋梭哈】');
+      actorSide.mana += mReward;
+      for (let di = 0; di < dReward; di++) {
+        drawCard(state, events, state.turn, '【叫袋梭哈】');
+      }
       emit(events, {
         type: 'banner',
-        text: `🎯 叫袋梭哈命中 ${pocket.name}！+4 临时费 +2 牌！`,
+        text: `🎯 叫袋梭哈命中 ${pocket.name}！+${mReward} 临时费 +${dReward} 牌！`,
         color: '#fbbf24',
         sfx: 'coin',
       });
-      addLog(state, events, state.turn, `🎯 ${sideLabel(state, state.turn)}【叫袋梭哈】神准命中 ${pocket.name}！立刻 +4 临时费并抽 2 张牌！`);
+      addLog(state, events, state.turn, `🎯 ${sideLabel(state, state.turn)}【叫袋梭哈】神准命中 ${pocket.name}！立刻 +${mReward} 临时费并抽 ${dReward} 张牌！`);
     }
 
     // Table Secret Priority 5: 套娃诅咒 (triggers on opponent pocketing their own colored ball!)
@@ -729,6 +756,146 @@ export function stepPhysicsTick(state, events) {
     tracker.magnetPulse.timeLeft = Math.max(0, tracker.magnetPulse.timeLeft - dtSec);
   }
 
+  // M5: Gatling Cue rapid bullet spawner (加特林母球)
+  if (state.gatlingQueue && state.gatlingQueue.remaining > 0) {
+    const gq = state.gatlingQueue;
+    gq.timer -= dtSec;
+    if (gq.timer <= 0) {
+      gq.timer = CONST.GATLING_INTERVAL;
+      gq.remaining--;
+      gq.fired++;
+      const spreadSign = gq.fired % 2 === 0 ? 1 : -1;
+      const spread = spreadSign * (0.35 + 0.65 * state.rng.next()) * CONST.GATLING_SPREAD_RAD;
+      const ang = gq.angle + spread;
+      const baseR = getEffectiveBaseBallRadius(state);
+      const br = baseR * CONST.GATLING_BULLET_SCALE;
+      const bnd = bounds;
+      const bx = Math.max(bnd.left + br + 3, Math.min(bnd.right - br - 3, gq.x + Math.cos(ang) * (baseR + 4)));
+      const by = Math.max(bnd.top + br + 3, Math.min(bnd.bottom - br - 3, gq.y + Math.sin(ang) * (baseR + 4)));
+      if (!state.phantomCues) state.phantomCues = [];
+      state.phantomCues.push({
+        id: state.nextEffectId++,
+        x: bx,
+        y: by,
+        vx: Math.cos(ang) * CONST.GATLING_SPEED,
+        vy: Math.sin(ang) * CONST.GATLING_SPEED,
+        r: br,
+        wx: 0,
+        wy: 0,
+        wz: 0,
+        dead: false,
+        isBullet: true,
+        bouncesLeft: CONST.GATLING_MAX_BOUNCES,
+        life: 1.65,
+      });
+      emit(events, { type: 'gatling_fire', x: bx, y: by, angle: ang });
+    }
+  }
+
+  // M5: Meteor Shower timed strikes (灭世陨石雨)
+  if (state.meteorShower && state.meteorShower.active) {
+    const ms = state.meteorShower;
+    let pending = 0;
+    for (const strike of ms.strikes) {
+      if (strike.impacted) continue;
+      strike.delay -= dtSec;
+      if (strike.delay <= 0) {
+        strike.impacted = true;
+        let blasted = 0;
+        const kegHits = [];
+        for (const b of balls) {
+          if (b.pocketed || b.overpassRide || isFrozenBall(state, b)) continue;
+          const dx = b.x - strike.x;
+          const dy = b.y - strike.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= CONST.METEOR_BLAST_R + b.r) {
+            let ux;
+            let uy;
+            if (dist > 2) {
+              ux = dx / dist;
+              uy = dy / dist;
+            } else {
+              const ang = state.rng.next() * Math.PI * 2;
+              ux = Math.cos(ang);
+              uy = Math.sin(ang);
+            }
+            const falloff = Math.max(0.4, 1 - dist / (CONST.METEOR_BLAST_R + b.r + 35));
+            b.vx += ux * CONST.METEOR_BLAST_POWER * falloff;
+            b.vy += uy * CONST.METEOR_BLAST_POWER * falloff;
+            clearCueSpin(b);
+            clampBallSpeed(b);
+            blasted++;
+            if (isPowderKegBall(state, b)) kegHits.push(b);
+          }
+        }
+        for (const kb of kegHits) {
+          if (!kb.pocketed && isPowderKegBall(state, kb)) {
+            detonatePowderKeg(state, events, kb);
+          }
+        }
+
+        // Spawn 1-use molten crater pocket if spot is clear
+        let craterSpawned = false;
+        if (
+          isLegalCircleSpot(state, strike.x, strike.y, CONST.MOLE_HOLE_R, {
+            pocketPadding: 20,
+            ballPadding: 14,
+          })
+        ) {
+          while (state.moleHoles.length >= CONST.MAX_MOLE_HOLES) {
+            const old = state.moleHoles.shift();
+            emit(events, { type: 'terrain_expired', kind: old.kind || 'mole_hole', x: old.x, y: old.y });
+          }
+          state.moleHoles.push({
+            id: state.nextEffectId++,
+            x: strike.x,
+            y: strike.y,
+            r: CONST.MOLE_HOLE_R,
+            owner: ms.owner,
+            usesLeft: 1,
+            maxUses: 1,
+            kind: 'crater',
+          });
+          craterSpawned = true;
+        }
+
+        emit(events, {
+          type: 'meteor_impact',
+          x: strike.x,
+          y: strike.y,
+          r: CONST.METEOR_BLAST_R,
+          craterSpawned,
+          blasted,
+          shake: 14,
+        });
+        addLog(
+          state,
+          events,
+          'sys',
+          `☄️ 陨石轰然砸落！炸飞 ${blasted} 颗球${craterSpawned ? '，并砸出 1 个熔岩陨石坑！' : '！'}`
+        );
+      } else {
+        pending++;
+      }
+    }
+    if (pending === 0) {
+      ms.active = false;
+    }
+  }
+
+  // M5: Gatling bullet lifetime decay
+  if (state.phantomCues && state.phantomCues.length > 0) {
+    for (const pc of state.phantomCues) {
+      if (pc.isBullet && !pc.dead) {
+        pc.life = (pc.life ?? 1.5) - dtSec;
+        if (pc.life <= 0) {
+          pc.dead = true;
+          emit(events, { type: 'phantom_vanish', x: pc.x, y: pc.y });
+        }
+      }
+    }
+  }
+
   const eightBall = getEightBall(state);
   const cueBall = getCueBall(state);
   let clackEmittedThisTick = false;
@@ -782,6 +949,23 @@ export function stepPhysicsTick(state, events) {
     b.wx = wx;
     b.wy = wy;
     b.wz = wz;
+
+    // M5: Egg-shaped ball S-curve wobbling roll & deterministic shell rotation (滚蛋吧！)
+    if (isEggBall(state, b)) {
+      const sp = Math.hypot(b.vx, b.vy);
+      if (sp > CONST.MIN_STOP_SPEED * 1.5) {
+        b.eggAngle = ((b.eggAngle || 0) + sp * 0.018 + 0.012) % (Math.PI * 2);
+        const ux = b.vx / sp;
+        const uy = b.vy / sp;
+        const px = -uy;
+        const py = ux;
+        const speedFactor = Math.max(0.32, 1 - sp / 26);
+        const iceMul = iceActive ? 1.55 : 1.0;
+        const wobble = Math.sin(b.eggAngle * 2) * CONST.EGG_WOBBLE_ACCEL * speedFactor * iceMul;
+        b.vx += px * wobble;
+        b.vy += py * wobble;
+      }
+    }
     clampBallSpeed(b);
   }
 
@@ -937,6 +1121,43 @@ export function stepPhysicsTick(state, events) {
       }
     }
 
+    // 1f. M5 Fate Tether elastic bungee constraint (命运锁链)
+    if (!isLaserSim && state.tethers && state.tethers.length > 0) {
+      for (const t of state.tethers) {
+        const bA = balls.find(b => b.id === t.ballIdA && !b.pocketed && !b.overpassRide);
+        const bB = balls.find(b => b.id === t.ballIdB && !b.pocketed && !b.overpassRide);
+        if (!bA || !bB) continue;
+        const dx = bB.x - bA.x;
+        const dy = bB.y - bA.y;
+        const d = Math.hypot(dx, dy);
+        if (d > t.restLen && d > 1) {
+          const stretch = d - t.restLen;
+          const spA = Math.hypot(bA.vx, bA.vy);
+          const spB = Math.hypot(bB.vx, bB.vy);
+          // Anti-perpetual-oscillation guard: settle cleanly when nearly stationary & barely stretched
+          if (spA <= 0.25 && spB <= 0.25 && stretch <= 10) continue;
+          const ux = dx / d;
+          const uy = dy / d;
+          const pull = Math.min(1.4, stretch * CONST.TETHER_SPRING_K) * subScale;
+          const relVn = (bB.vx - bA.vx) * ux + (bB.vy - bA.vy) * uy;
+          const damp = relVn > 0 ? relVn * CONST.TETHER_DAMP * subScale : 0;
+          const totalForce = pull + damp;
+          const aFrozen = isFrozenBall(state, bA);
+          const bFrozen = isFrozenBall(state, bB);
+          if (!aFrozen) {
+            bA.vx += ux * totalForce;
+            bA.vy += uy * totalForce;
+            clampBallSpeed(bA);
+          }
+          if (!bFrozen) {
+            bB.vx -= ux * totalForce;
+            bB.vy -= uy * totalForce;
+            clampBallSpeed(bB);
+          }
+        }
+      }
+    }
+
     // 2. Integrate positions (ground balls + overpass riders)
     for (const b of balls) {
       if (b.pocketed || isFrozenBall(state, b)) continue;
@@ -993,6 +1214,7 @@ export function stepPhysicsTick(state, events) {
             const exitP = findPocketByUid(state, ov.exitUid);
             if (exitP) {
               clearCueSpin(b);
+              snapTethersForBall(state, events, b, null);
               b.overpassRide = {
                 overpassId: ov.id,
                 startX: ov.entryX,
@@ -1093,6 +1315,7 @@ export function stepPhysicsTick(state, events) {
               clampBallSpeed(b);
               sb.r = Math.min(42, sb.r + 2.2);
               emit(events, { type: 'snowball_hit', x: b.x, y: b.y, shake: 6 });
+              if (isPowderKegBall(state, b)) detonatePowderKeg(state, events, b);
             }
           }
         }
@@ -1275,19 +1498,28 @@ export function stepPhysicsTick(state, events) {
         if (pc.dead) continue;
 
         // Rail bounce
+        let pcRailHit = false;
         if (pc.x - pc.r < bounds.left) {
           pc.x = bounds.left + pc.r;
-          if (pc.vx < 0) pc.vx = -pc.vx * railRestitution;
+          if (pc.vx < 0) { pc.vx = -pc.vx * railRestitution; pcRailHit = true; }
         } else if (pc.x + pc.r > bounds.right) {
           pc.x = bounds.right - pc.r;
-          if (pc.vx > 0) pc.vx = -pc.vx * railRestitution;
+          if (pc.vx > 0) { pc.vx = -pc.vx * railRestitution; pcRailHit = true; }
         }
         if (pc.y - pc.r < bounds.top) {
           pc.y = bounds.top + pc.r;
-          if (pc.vy < 0) pc.vy = -pc.vy * railRestitution;
+          if (pc.vy < 0) { pc.vy = -pc.vy * railRestitution; pcRailHit = true; }
         } else if (pc.y + pc.r > bounds.bottom) {
           pc.y = bounds.bottom - pc.r;
-          if (pc.vy > 0) pc.vy = -pc.vy * railRestitution;
+          if (pc.vy > 0) { pc.vy = -pc.vy * railRestitution; pcRailHit = true; }
+        }
+        if (pcRailHit && pc.isBullet) {
+          pc.bouncesLeft = (pc.bouncesLeft ?? 1) - 1;
+          if (pc.bouncesLeft <= 0) {
+            pc.dead = true;
+            emit(events, { type: 'phantom_vanish', x: pc.x, y: pc.y });
+            continue;
+          }
         }
 
         // Bumper bounce
@@ -1351,6 +1583,16 @@ export function stepPhysicsTick(state, events) {
                 b.vx += jImp * invB * nx;
                 b.vy += jImp * invB * ny;
                 clampBallSpeed(b);
+              }
+              if (isPowderKegBall(state, b) && Math.abs(vn) >= CONST.KEG_TRIGGER_SPEED) {
+                detonatePowderKeg(state, events, b);
+              }
+              if (pc.isBullet) {
+                pc.bouncesLeft = (pc.bouncesLeft ?? 1) - 1;
+                if (pc.bouncesLeft <= 0) {
+                  pc.dead = true;
+                  emit(events, { type: 'phantom_vanish', x: pc.x, y: pc.y });
+                }
               }
               if (!clackEmittedThisTick) {
                 clackEmittedThisTick = true;
@@ -1484,6 +1726,9 @@ export function stepPhysicsTick(state, events) {
                 b.vy += jImp * invB * ny;
                 clampBallSpeed(b);
               }
+              if (isPowderKegBall(state, b) && Math.abs(vn) >= CONST.KEG_TRIGGER_SPEED) {
+                detonatePowderKeg(state, events, b);
+              }
               if (!clackEmittedThisTick) {
                 clackEmittedThisTick = true;
                 emit(events, { type: 'ball_clack', intensity: Math.min(1, Math.abs(vn) / 18), shake: 0 });
@@ -1593,16 +1838,43 @@ export function stepPhysicsTick(state, events) {
             if (velAlongNormal < 0) {
               if (pA.type === 'eight') pA.timidFleeTimer = 0;
               if (pB.type === 'eight') pB.timidFleeTimer = 0;
+
+              // M5: Egg-shaped off-axis shell deflection (only rotates impulse dir, never breaks overlap!)
+              let inx = nx;
+              let iny = ny;
+              const aEgg = isEggBall(state, pA);
+              const bEgg = isEggBall(state, pB);
+              if (aEgg || bEgg) {
+                const eggB = bEgg ? pB : pA;
+                const hitAng = Math.atan2(ny, nx);
+                const deflect = Math.sin(2 * (hitAng - (eggB.eggAngle || 0))) * CONST.EGG_DEFLECT_MAX_RAD;
+                const c = Math.cos(deflect);
+                const s = Math.sin(deflect);
+                const rnx = nx * c - ny * s;
+                const rny = nx * s + ny * c;
+                if (rvx * rnx + rvy * rny < 0) {
+                  inx = rnx;
+                  iny = rny;
+                }
+                eggB.eggAngle = ((eggB.eggAngle || 0) + (deflect >= 0 ? 0.32 : -0.32) + Math.PI * 2) % (Math.PI * 2);
+              }
+
               const jImp = (-(1 + ballRestitution) * velAlongNormal) / sumInv;
               if (!aFrozen) {
-                pA.vx -= jImp * invA * nx;
-                pA.vy -= jImp * invA * ny;
+                pA.vx -= jImp * invA * inx;
+                pA.vy -= jImp * invA * iny;
                 clampBallSpeed(pA);
               }
               if (!bFrozen) {
-                pB.vx += jImp * invB * nx;
-                pB.vy += jImp * invB * ny;
+                pB.vx += jImp * invB * inx;
+                pB.vy += jImp * invB * iny;
                 clampBallSpeed(pB);
+              }
+
+              // M5: Powder Keg impact detonation (连环火药桶)
+              if (Math.abs(velAlongNormal) >= CONST.KEG_TRIGGER_SPEED) {
+                if (isPowderKegBall(state, pA)) detonatePowderKeg(state, events, pA);
+                if (isPowderKegBall(state, pB)) detonatePowderKeg(state, events, pB);
               }
 
               if (!clackEmittedThisTick) {
@@ -1632,8 +1904,9 @@ export function stepPhysicsTick(state, events) {
               const twinSp = Math.max(15, Math.min(CONST.MAX_BALL_SPEED * 0.86, inSpeed * 0.92));
               if (!state.phantomCues) state.phantomCues = [];
               const baseR = getEffectiveBaseBallRadius(state);
-              for (const sign of [-1, 1]) {
-                const ang = baseAng + sign * 0.56; // ±32° twin shadow clones!
+              const offsets = state.activeCueDoubled ? [-0.78, -0.34, 0.34, 0.78] : [-0.56, 0.56];
+              for (const off of offsets) {
+                const ang = baseAng + off;
                 const px = Math.max(bounds.left + baseR + 4, Math.min(bounds.right - baseR - 4, impactX + Math.cos(ang) * 14));
                 const py = Math.max(bounds.top + baseR + 4, Math.min(bounds.bottom - baseR - 4, impactY + Math.sin(ang) * 14));
                 state.phantomCues.push({
@@ -1649,18 +1922,19 @@ export function stepPhysicsTick(state, events) {
                   dead: false,
                 });
               }
-              emit(events, { type: 'twin_spawn', x: impactX, y: impactY, count: 2 });
-              addLog(state, events, state.turn, '👥 【影分身之术】首撞分裂出 2 颗幻影白球左右包抄，未掉袋将留下免费追加击打！');
+              emit(events, { type: 'twin_spawn', x: impactX, y: impactY, count: offsets.length });
+              addLog(state, events, state.turn, `👥 【影分身之术】首撞分裂出 ${offsets.length} 颗幻影白球包抄，未掉袋将留下免费追加击打！`);
             }
             if (shouldTriggerMagnet) {
               tracker.magnetTriggered = true;
+              const magScale = state.activeCueDoubled ? 1.35 : 1;
               tracker.magnetPulse = {
                 x: impactX,
                 y: impactY,
-                radius: CONST.MAGNET_PULSE_R,
-                timeLeft: CONST.MAGNET_PULSE_DURATION,
+                radius: CONST.MAGNET_PULSE_R * magScale,
+                timeLeft: CONST.MAGNET_PULSE_DURATION * (state.activeCueDoubled ? 1.4 : 1),
               };
-              emit(events, { type: 'magnet_pulse', x: impactX, y: impactY, r: CONST.MAGNET_PULSE_R });
+              emit(events, { type: 'magnet_pulse', x: impactX, y: impactY, r: tracker.magnetPulse.radius });
               addLog(state, events, state.turn, '🧲 【爱的魔力吸】引爆强磁脉冲，周围目标球奔向近袋！');
             }
           }
@@ -1675,6 +1949,8 @@ export function stepPhysicsTick(state, events) {
     (state.tornado && state.tornado.active) ||
     (state.tableQuake && state.tableQuake.active) ||
     (state.gravityWell && state.gravityWell.active) ||
+    (state.gatlingQueue && state.gatlingQueue.remaining > 0) ||
+    (state.meteorShower && state.meteorShower.active) ||
     (tracker.magnetPulse && tracker.magnetPulse.timeLeft > 0)
   );
   const overtimeBrake = tracker.simElapsed > 8.5 ? 0.92 : 1.0;

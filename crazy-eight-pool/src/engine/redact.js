@@ -1,5 +1,5 @@
 // Viewer-specific state redaction (zero private info leak for online & local PvP)
-import { getEightBall, getRemainingOwnBalls, isFrozenBall, isMaskedBall } from './cards.js';
+import { getEightBall, getRemainingOwnBalls, isEggBall, isFrozenBall, isMaskedBall, isPowderKegBall } from './cards.js';
 
 export function redactStateForViewer(state, viewerSide, opts = {}) {
   const { revealAiTraps = false, hideAllForCurtain = false } = opts;
@@ -56,6 +56,9 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
         pocketed: b.pocketed,
         masked: true,
         frozen: isFrozenBall(state, b),
+        isEgg: false,
+        eggAngle: 0,
+        powderKeg: isPowderKegBall(state, b),
         overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
         wx: b.wx || 0,
         wy: b.wy || 0,
@@ -78,6 +81,9 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       pocketed: b.pocketed,
       masked: false,
       frozen: isFrozenBall(state, b),
+      isEgg: isEggBall(state, b),
+      eggAngle: isEggBall(state, b) ? (b.eggAngle || 0) : 0,
+      powderKeg: isPowderKegBall(state, b),
       overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
       wx: b.wx || 0,
       wy: b.wy || 0,
@@ -107,6 +113,8 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
     playerNames: { ...state.playerNames },
 
     activeCueCard: state.activeCueCard,
+    activeCueDoubled: !!state.activeCueDoubled,
+    doubleCastActive: !!state.doubleCastActive,
     blackHolePartyTurn: state.blackHolePartyTurn,
     iceTableTurnsLeft: state.iceTableTurnsLeft || 0,
     iceTableTurn: (state.iceTableTurnsLeft || 0) > 0,
@@ -119,6 +127,18 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
     phantomCues: (state.phantomCues || []).map(pc => ({ ...pc })),
     pendingPhantomCues: (state.pendingPhantomCues || []).map(pc => ({ ...pc })),
     activePhantomShooter: state.activePhantomShooter ? { ...state.activePhantomShooter } : null,
+    meteorShower: state.meteorShower
+      ? {
+          active: !!state.meteorShower.active,
+          owner: state.meteorShower.owner,
+          strikes: (state.meteorShower.strikes || []).map(st => ({
+            x: st.x,
+            y: st.y,
+            delay: st.delay,
+            impacted: !!st.impacted,
+          })),
+        }
+      : null,
     gravityWell: state.gravityWell ? { ...state.gravityWell } : null,
     tableQuake: state.tableQuake ? { ...state.tableQuake } : null,
     lotteryQueue: state.lotteryQueue
@@ -131,8 +151,11 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
     overpasses: state.overpasses.map(o => ({ ...o })),
     portals: state.portals.map(p => ({ ...p })),
     bumpers: (state.bumpers || []).map(bp => ({ ...bp })),
+    tethers: (state.tethers || []).map(t => ({ ...t })),
+    powderKegs: (state.powderKegs || []).map(k => ({ ...k })),
     timidEight: state.timidEight ? { ...state.timidEight } : null,
     bloatDebuff: state.bloatDebuff ? { ...state.bloatDebuff } : null,
+    eggDebuff: state.eggDebuff ? { ...state.eggDebuff } : null,
     frozenBalls: (state.frozenBalls || []).map(f => ({ ...f })),
     blindBox: state.blindBox ? { turnsLeft: state.blindBox.turnsLeft } : null,
     tableModifiers: (state.tableModifiers || []).map(m => ({ ...m })),

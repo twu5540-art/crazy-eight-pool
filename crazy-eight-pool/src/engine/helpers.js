@@ -16,8 +16,10 @@ import {
   getRemainingOwnBalls,
   isBloatedBall,
   isBothMatchPoint,
+  isEggBall,
   isFrozenBall,
   isOpenTable,
+  isPowderKegBall,
   sideLabel,
 } from './cards.js';
 
@@ -441,6 +443,7 @@ export function spawnExtraColoredBalls(state, events, faction, count, prefX = CO
       wx: 0,
       wy: 0,
       wz: 0,
+      eggAngle: state.rng.next() * Math.PI * 2,
     };
     state.balls.push(newBall);
     emit(events, { type: 'ball_spawned', x: spot.x, y: spot.y, color, ballId: newBall.id });
@@ -452,12 +455,12 @@ export function spawnExtraColoredBalls(state, events, faction, count, prefX = CO
 // =========================================================================
 // TARGETING GEOMETRY (PAINT BOMB & STAR LASER)
 // =========================================================================
-export function getPaintBombTargets(state, side, cx, cy) {
+export function getPaintBombTargets(state, side, cx, cy, radius = CONST.PAINT_BOMB_R) {
   const own = [];
   const allCovered = [];
   for (const b of state.balls) {
     if (b.pocketed) continue;
-    if (Math.hypot(b.x - cx, b.y - cy) <= CONST.PAINT_BOMB_R) {
+    if (Math.hypot(b.x - cx, b.y - cy) <= radius) {
       allCovered.push(b);
       if (b.type === 'object' && getBallOwner(state, b) === side) {
         own.push(b);
@@ -536,8 +539,10 @@ export function computeBouncingLaserSegments(state, dirX, dirY, maxBounces = CON
   return segments;
 }
 
-export function getStarLaserTargets(state, side, dirX, dirY) {
-  const segments = computeBouncingLaserSegments(state, dirX, dirY, CONST.LASER_MAX_BOUNCES);
+export function getStarLaserTargets(state, side, dirX, dirY, opts = {}) {
+  const maxBounces = opts.maxBounces ?? CONST.LASER_MAX_BOUNCES;
+  const maxHarvest = opts.maxHarvest ?? 4;
+  const segments = computeBouncingLaserSegments(state, dirX, dirY, maxBounces);
   const ownMap = new Map();
   const enemyMap = new Map();
   const immuneSet = new Set();
@@ -582,7 +587,7 @@ export function getStarLaserTargets(state, side, dirX, dirY) {
     nx: firstSeg.nx,
     ny: firstSeg.ny,
     segments,
-    harvestBalls: own.slice(0, 4).map(x => x.ball),
+    harvestBalls: own.slice(0, maxHarvest).map(x => x.ball),
     knockEnemyBalls: [...enemyMap.values()],
     immuneBalls: [...immuneSet],
     allCovered: [...coveredSet],
@@ -609,6 +614,120 @@ export function checkFrozenSoftlock(state, events) {
       addLog(state, events, 'sys', `🧊 为防死局，${sideLabel(state, side)}的 1 颗被定身彩球自动解冻！`);
     }
   }
+}
+
+// =========================================================================
+// M5 HELPERS: FATE TETHER SNAP & POWDER KEG CHAIN DETONATION
+// =========================================================================
+export function snapTethersForBall(state, events, ball, yankPos = null) {
+  if (!ball || !state || !state.tethers || state.tethers.length === 0) return;
+  const kept = [];
+  for (const t of state.tethers) {
+    if (t.ballIdA === ball.id || t.ballIdB === ball.id) {
+      const otherId = t.ballIdA === ball.id ? t.ballIdB : t.ballIdA;
+      const other = state.balls.find(b => b.id === otherId && !b.pocketed && !b.overpassRide);
+      if (other && yankPos && !isFrozenBall(state, other)) {
+        const dx = yankPos.x - other.x;
+        const dy = yankPos.y - other.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 2) {
+          other.vx += (dx / d) * CONST.TETHER_SNAP_YANK;
+          other.vy += (dy / d) * CONST.TETHER_SNAP_YANK;
+          clampBallSpeed(other);
+        }
+      }
+      emit(events, {
+        type: 'tether_snap',
+        x1: ball.x,
+        y1: ball.y,
+        x2: other ? other.x : ball.x,
+        y2: other ? other.y : ball.y,
+      });
+      addLog(state, events, 'sys', '⛓️ 【命运锁链】触发临终拖拽并崩断！');
+    } else {
+      kept.push(t);
+    }
+  }
+  state.tethers = kept;
+}
+
+export function detonatePowderKeg(state, events, kegBall, depth = 0) {
+  if (!kegBall || !state || !state.powderKegs || state.powderKegs.length === 0) return false;
+  const idx = state.powderKegs.findIndex(k => k.ballId === kegBall.id);
+  if (idx === -1) return false;
+
+  // Remove self FIRST so chain detonations can NEVER infinite-loop!
+  state.powderKegs.splice(idx, 1);
+
+  const cx = kegBall.x;
+  const cy = kegBall.y;
+  const blastR = CONST.KEG_BLAST_R;
+  const chainTargets = [];
+  let blasted = 0;
+
+  for (const b of state.balls) {
+    if (b.pocketed || b.overpassRide || isFrozenBall(state, b)) continue;
+    const dx = b.x - cx;
+    const dy = b.y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (b.id === kegBall.id) {
+      // Recoil kick on the keg ball itself (stays on table so it never helps opponent clear balls!)
+      const ang = state.rng.next() * Math.PI * 2;
+      b.vx += Math.cos(ang) * 7.5;
+      b.vy += Math.sin(ang) * 7.5;
+      clampBallSpeed(b);
+      continue;
+    }
+    if (dist <= blastR + b.r) {
+      let ux;
+      let uy;
+      if (dist > 2) {
+        ux = dx / dist;
+        uy = dy / dist;
+      } else {
+        const ang = state.rng.next() * Math.PI * 2;
+        ux = Math.cos(ang);
+        uy = Math.sin(ang);
+      }
+      const falloff = Math.max(0.38, 1 - dist / (blastR + b.r + 30));
+      b.vx += ux * CONST.KEG_BLAST_POWER * falloff;
+      b.vy += uy * CONST.KEG_BLAST_POWER * falloff;
+      clearCueSpin(b);
+      clampBallSpeed(b);
+      blasted++;
+
+      if (isPowderKegBall(state, b)) {
+        chainTargets.push(b);
+      }
+    }
+  }
+
+  emit(events, {
+    type: 'keg_explode',
+    ballId: kegBall.id,
+    x: cx,
+    y: cy,
+    r: blastR,
+    blasted,
+    chain: depth > 0,
+    shake: depth > 0 ? 15 : 12,
+  });
+  addLog(
+    state,
+    events,
+    'sys',
+    depth > 0
+      ? `🧨💥 【连环火药桶】连锁引爆！再次轰飞周围 ${blasted} 颗球！`
+      : `🧨 【连环火药桶】轰然引爆！强力冲击波炸飞周围 ${blasted} 颗球！`
+  );
+
+  // Chain detonate nearby kegs (guaranteed finite because each keg removes itself before recursing)
+  for (const nextKeg of chainTargets) {
+    if (!nextKeg.pocketed && isPowderKegBall(state, nextKeg)) {
+      detonatePowderKeg(state, events, nextKeg, depth + 1);
+    }
+  }
+  return true;
 }
 
 // =========================================================================
@@ -1074,6 +1193,56 @@ export function pickAutoPayloadForCard(state, side, cardId) {
       return {
         x: Math.max(b.left + 45, Math.min(b.right - 45, anchor.x)),
         y: Math.max(b.top + 45, Math.min(b.bottom - 45, anchor.y)),
+      };
+    }
+
+    case 'fate_tether': {
+      const candidates = state.balls.filter(
+        ball => !ball.pocketed && (ball.type === 'object' || ball.type === 'eight')
+      );
+      if (candidates.length < 2) return null;
+      const existingPairs = new Set(
+        (state.tethers || []).map(t => `${Math.min(t.ballIdA, t.ballIdB)}:${Math.max(t.ballIdA, t.ballIdB)}`)
+      );
+      let bestPair = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        for (let j = i + 1; j < candidates.length; j++) {
+          const a = candidates[i];
+          const c = candidates[j];
+          const key = `${Math.min(a.id, c.id)}:${Math.max(a.id, c.id)}`;
+          if (existingPairs.has(key)) continue;
+          const d = Math.hypot(a.x - c.x, a.y - c.y);
+          if (d >= 30 && d < bestDist) {
+            bestDist = d;
+            bestPair = { ballIdA: a.id, ballIdB: c.id };
+          }
+        }
+      }
+      return bestPair;
+    }
+
+    case 'powder_keg': {
+      const candidates = state.balls.filter(
+        ball => !ball.pocketed && ball.type === 'object' && !isPowderKegBall(state, ball)
+      );
+      if (candidates.length === 0) return null;
+      // Prefer balls in dense clusters
+      const scored = candidates
+        .map(ball => ({
+          ball,
+          neighbors: activeBalls.filter(o => o.id !== ball.id && Math.hypot(o.x - ball.x, o.y - ball.y) < CONST.KEG_BLAST_R).length,
+        }))
+        .sort((a, b) => b.neighbors - a.neighbors);
+      const count = Math.min(CONST.KEG_MAX_TARGETS, scored.length);
+      return { ballIds: scored.slice(0, count).map(x => x.ball.id) };
+    }
+
+    case 'meteor_shower': {
+      const anchor = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      return {
+        x: Math.max(b.left + 65, Math.min(b.right - 65, anchor.x)),
+        y: Math.max(b.top + 55, Math.min(b.bottom - 55, anchor.y)),
       };
     }
 

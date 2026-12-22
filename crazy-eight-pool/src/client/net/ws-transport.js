@@ -138,6 +138,7 @@ export function createWsTransport({
             wz: row[5] / 100,
             overpassRide: !!(row[6] & 1),
             masked: !!(row[6] & 2),
+            eggAngle: row.length > 7 ? row[7] / 100 : undefined,
           });
         }
       }
@@ -145,7 +146,7 @@ export function createWsTransport({
         ? raw.sb.map(r => ({ id: r[0], active: true, x: r[1] / 10, y: r[2] / 10, r: r[3] / 10, rot: r[4] / 100 }))
         : [];
       const pc = Array.isArray(raw.pc)
-        ? raw.pc.map(r => ({ id: r[0], x: r[1] / 10, y: r[2] / 10, r: r[3] / 10 }))
+        ? raw.pc.map(r => ({ id: r[0], x: r[1] / 10, y: r[2] / 10, r: r[3] / 10, isBullet: !!r[4] }))
         : [];
       const ap = Array.isArray(raw.ap)
         ? { id: raw.ap[0], x: raw.ap[1] / 10, y: raw.ap[2] / 10, r: raw.ap[3] / 10, dead: false }
@@ -156,6 +157,12 @@ export function createWsTransport({
       const gw = Array.isArray(raw.gw)
         ? { active: true, x: raw.gw[0] / 10, y: raw.gw[1] / 10, timeLeft: raw.gw[2] / 100, maxTime: raw.gw[3] / 100 }
         : null;
+      const ms = Array.isArray(raw.ms)
+        ? {
+            active: true,
+            strikes: raw.ms.map(r => ({ x: r[0] / 10, y: r[1] / 10, delay: r[2] / 100, impacted: false })),
+          }
+        : null;
       expanded.push({
         k: raw.k,
         balls: new Map(rollingBalls),
@@ -164,6 +171,7 @@ export function createWsTransport({
         ap,
         tn,
         gw,
+        ms,
         tq: !!raw.tq,
       });
     }
@@ -177,15 +185,20 @@ export function createWsTransport({
     stateView.overpasses = patch.overpasses;
     stateView.portals = patch.portals;
     stateView.bumpers = patch.bumpers;
+    stateView.tethers = patch.tethers || [];
+    stateView.powderKegs = patch.powderKegs || [];
     stateView.snowballs = patch.snowballs || [];
     stateView.tornado = patch.tornado || null;
     stateView.cannonBallId = patch.cannonBallId != null ? patch.cannonBallId : null;
     stateView.phantomCues = patch.phantomCues || [];
     stateView.pendingPhantomCues = patch.pendingPhantomCues || [];
     stateView.activePhantomShooter = patch.activePhantomShooter || null;
+    stateView.meteorShower = patch.meteorShower || null;
     stateView.gravityWell = patch.gravityWell;
     stateView.tableQuake = patch.tableQuake;
     stateView.activeCueCard = patch.activeCueCard;
+    stateView.activeCueDoubled = !!patch.activeCueDoubled;
+    stateView.doubleCastActive = !!patch.doubleCastActive;
     stateView.blackHolePartyTurn = patch.blackHolePartyTurn;
     stateView.iceTableTurnsLeft = patch.iceTableTurnsLeft || 0;
     stateView.iceTableTurn = patch.iceTableTurn;
@@ -194,6 +207,7 @@ export function createWsTransport({
     stateView.snookerTable = patch.snookerTable || null;
     stateView.timidEight = patch.timidEight;
     stateView.bloatDebuff = patch.bloatDebuff;
+    stateView.eggDebuff = patch.eggDebuff || null;
     stateView.frozenBalls = patch.frozenBalls || [];
     stateView.blindBox = patch.blindBox;
     if (patch.sides) {
@@ -252,14 +266,22 @@ export function createWsTransport({
         ball.wx = a.wx + (b.wx - a.wx) * alpha;
         ball.wy = a.wy + (b.wy - a.wy) * alpha;
         ball.wz = a.wz + (b.wz - a.wz) * alpha;
+        if (typeof a.eggAngle === 'number' && typeof b.eggAngle === 'number') {
+          let diff = (b.eggAngle - a.eggAngle) % (Math.PI * 2);
+          if (diff > Math.PI) diff -= Math.PI * 2;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          ball.eggAngle = a.eggAngle + diff * alpha;
+        }
         ball.overpassRide = b.overpassRide ? (ball.overpassRide || { active: true }) : null;
       } else if (b) {
         ball.x = b.x; ball.y = b.y;
         ball.wx = b.wx; ball.wy = b.wy; ball.wz = b.wz;
+        if (typeof b.eggAngle === 'number') ball.eggAngle = b.eggAngle;
         ball.overpassRide = b.overpassRide ? (ball.overpassRide || { active: true }) : null;
       } else if (a) {
         ball.x = a.x; ball.y = a.y;
         ball.wx = a.wx; ball.wy = a.wy; ball.wz = a.wz;
+        if (typeof a.eggAngle === 'number') ball.eggAngle = a.eggAngle;
       }
     }
 
@@ -288,7 +310,7 @@ export function createWsTransport({
       stateView.phantomCues = fB.pc.map((bp) => {
         const ap = aMap.get(bp.id);
         if (!ap) return { ...bp };
-        return { id: bp.id, x: ap.x + (bp.x - ap.x) * alpha, y: ap.y + (bp.y - ap.y) * alpha, r: bp.r };
+        return { id: bp.id, x: ap.x + (bp.x - ap.x) * alpha, y: ap.y + (bp.y - ap.y) * alpha, r: bp.r, isBullet: !!bp.isBullet };
       });
     } else if (fA.pc && fA.pc.length > 0 && alpha < 0.5) {
       stateView.phantomCues = fA.pc.map(p => ({ ...p }));
@@ -322,6 +344,12 @@ export function createWsTransport({
       stateView.tornado = fB.tn || fA.tn;
     } else {
       stateView.tornado = null;
+    }
+
+    if (fB.ms || fA.ms) {
+      stateView.meteorShower = fB.ms || fA.ms;
+    } else {
+      stateView.meteorShower = null;
     }
 
     if (fA.gw && fB.gw) {
@@ -784,6 +812,12 @@ export function createWsTransport({
     }
 
     // Interpolate Gravity Well countdown
+    if (fB.ms || fA.ms) {
+      stateView.meteorShower = fB.ms || fA.ms;
+    } else {
+      stateView.meteorShower = null;
+    }
+
     if (fA.gw && fB.gw) {
       stateView.gravityWell = {
         active: true,

@@ -50,11 +50,14 @@ export const CONST = {
     ELEVATION_SPEED_FLOOR: 0.36,  // Minimum horizontal speed multiplier at max elevation
   },
 
-  // Deck, mana, secrets, overheat, comeback
+  // Deck, mana, secrets, overheat, comeback, M5 Frenzy Phase
   HAND_LIMIT: 8,
   MAX_SECRETS: 3,
   MAX_MANA_CAP: 10,
   START_MANA: 4,
+  FRENZY_START_ROUND: 4,       // Round 4+: +2 maxMana/round (R4=8, R5=10) & base draw 2/turn!
+  FRENZY_MANA_STEP: 2,
+  FRENZY_BASE_DRAW: 2,
   COMEBACK_BALL_DIFF: 3,       // If own remaining balls >= opp + 3 at turn start -> +1 mana +1 card
   OVERHEAT_START_SHOT: 3,      // Shots 1-2 completely free!
   OVERHEAT_DRAW_START_SHOT: 4, // Shot 4+ also grants opponent +1 card
@@ -65,7 +68,7 @@ export const CONST = {
   OVERPASS_MAX_USES: 3,
   MAX_OVERPASSES: 2,
   MOLE_HOLE_MAX_USES: 2,
-  MAX_MOLE_HOLES: 4,
+  MAX_MOLE_HOLES: 6,
   BUMPER_R: 16,
   BUMPER_MAX_USES: 5,
   MAX_BUMPERS: 3,
@@ -122,6 +125,34 @@ export const CONST = {
   SUPER_RAIL_RESTITUTION: 1.12,
   ICE_FRICTION_MUL: 0.9965,
   ICE_FRICTION_LIN: 0.005,
+
+  // M5 new mechanics tuning (Egg, Double Cast, Fate Tether, Powder Keg, Gatling Cue, Meteor Shower)
+  EGG_TURNS: 2,
+  EGG_DEFLECT_MAX_RAD: (16 * Math.PI) / 180,
+  EGG_WOBBLE_ACCEL: 0.24,
+  EGG_POCKET_JAM_COS: 0.44,
+  EGG_POCKET_JAM_MAX_SPEED: 22.0,
+  TETHER_ROUNDS: 2,
+  MAX_TETHERS: 2,
+  TETHER_SPRING_K: 0.015,
+  TETHER_DAMP: 0.08,
+  TETHER_SNAP_YANK: 8.5,
+  KEG_MAX_TARGETS: 2,
+  MAX_POWDER_KEGS: 4,
+  KEG_BLAST_R: 185,
+  KEG_BLAST_POWER: 24.5,
+  KEG_TRIGGER_SPEED: 1.8,
+  GATLING_BULLETS: 5,
+  GATLING_INTERVAL: 0.10,
+  GATLING_SPEED: 31.0,
+  GATLING_SPREAD_RAD: (2.4 * Math.PI) / 180,
+  GATLING_BULLET_SCALE: 0.62,
+  GATLING_MAX_BOUNCES: 2,
+  METEOR_COUNT: 4,
+  METEOR_INTERVAL: 0.38,
+  METEOR_BLAST_R: 175,
+  METEOR_BLAST_POWER: 25.0,
+  METEOR_MIN_CUE_DIST: 55,
 };
 
 export const SOLID_COLORS = {

@@ -18,8 +18,10 @@ import {
   getPocketCaptureRadius,
   getRemainingOwnBalls,
   getRemainingOwnCount,
+  isFrenzyRound,
   isFrozenBall,
   isOpenTable,
+  isPowderKegBall,
   isSnookerActive,
   sideLabel,
 } from '../engine/cards.js';
@@ -444,6 +446,50 @@ function runVisualEventNow(ev) {
       renderer.spawnRing(ev.x, ev.y, 44, '#7dd3fc', 4, 0.55);
       renderer.spawnSparks(ev.x, ev.y, '#bae6fd', 14);
       break;
+    case 'vfx_double_cast':
+      sfx.playCoin();
+      renderer.addShake(6);
+      renderer.spawnRing(CONST.TABLE_CX, CONST.TABLE_CY, 360, '#f472b6', 5, 0.65);
+      break;
+    case 'vfx_egg_curse':
+      sfx.playInflate();
+      renderer.addShake(8);
+      renderer.spawnRing(CONST.TABLE_CX, CONST.TABLE_CY, 380, '#fef08a', 5, 0.68);
+      break;
+    case 'vfx_tether':
+      sfx.playPortal();
+      if (ev.x1 != null && ev.x2 != null) {
+        renderer.spawnBeam(ev.x1, ev.y1, ev.x2, ev.y2, '#f472b6', 0.85);
+      }
+      break;
+    case 'tether_snap':
+      sfx.playShatter();
+      if (ev.x1 != null && ev.x2 != null) {
+        renderer.spawnSparks((ev.x1 + ev.x2) * 0.5, (ev.y1 + ev.y2) * 0.5, '#f472b6', 16);
+      }
+      break;
+    case 'keg_explode':
+      sfx.playExplosion();
+      renderer.addShake(ev.shake || 13);
+      renderer.spawnRing(ev.x, ev.y, ev.r || CONST.KEG_BLAST_R, '#ef4444', 7, 0.72);
+      renderer.spawnSparks(ev.x, ev.y, '#fb923c', 32);
+      renderer.spawnFloatText(ev.x, ev.y - 18, ev.chain ? '💥连环爆!' : '🧨引爆!', '#fef08a');
+      break;
+    case 'gatling_fire':
+      sfx.playGatling();
+      renderer.spawnSparks(ev.x, ev.y, '#fde047', 6);
+      break;
+    case 'vfx_meteor_start':
+      sfx.playExplosion();
+      renderer.addShake(10);
+      break;
+    case 'meteor_impact':
+      sfx.playMeteor();
+      renderer.addShake(ev.shake || 14);
+      renderer.spawnRing(ev.x, ev.y, ev.r || CONST.METEOR_BLAST_R, '#f97316', 7, 0.78);
+      renderer.spawnSparks(ev.x, ev.y, '#fef08a', 34);
+      renderer.spawnFloatText(ev.x, ev.y - 20, ev.craterSpawned ? '☄️砸出球坑!' : '☄️轰击!', '#fde047');
+      break;
     case 'cue_placed':
       renderer.spawnRing(ev.x, ev.y, 36, '#34d399', 3);
       break;
@@ -458,6 +504,7 @@ const DEFERRED_CARD_VFX = new Set([
   'vfx_portal_link', 'vfx_black_hole', 'vfx_shake', 'vfx_ring', 'ball_spawned', 'sfx',
   'vfx_ice', 'vfx_wind_gust', 'vfx_pickpocket', 'vfx_sweep', 'vfx_quake', 'vfx_gravity_well',
   'vfx_snooker', 'vfx_tornado', 'vfx_cannon', 'vfx_freeze',
+  'vfx_double_cast', 'vfx_egg_curse', 'vfx_tether', 'vfx_meteor_start',
 ]);
 
 function processEventBatch(events) {
@@ -872,9 +919,15 @@ function renderBanner() {
   actEl.innerHTML = '';
 
   const chips = [];
+  if (isFrenzyRound(st)) {
+    chips.push(`<span class="mod-chip gold">🔥 狂热时刻(R${st.roundNumber}·+2费/抽2)</span>`);
+  }
+  if (st.doubleCastActive) {
+    chips.push(`<span class="mod-chip cue">🪞 买一送一·下张双倍</span>`);
+  }
   if (st.activeCueCard) {
     const def = CARD_MAP[st.activeCueCard];
-    chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}</span>`);
+    chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}${st.activeCueDoubled ? '×2' : ''}</span>`);
   }
   if (st.blackHolePartyTurn) chips.push(`<span class="mod-chip table">🌀 黑洞狂欢</span>`);
   if ((st.iceTableTurnsLeft || 0) > 0 || st.iceTableTurn) {
@@ -885,6 +938,11 @@ function renderBanner() {
   if (st.snookerTable) chips.push(`<span class="mod-chip table">🏟️ 丁俊晖主场(${st.snookerTable.roundsLeft}轮)</span>`);
   if (st.timidEight) chips.push(`<span class="mod-chip gold">😱 胆小黑8(${st.timidEight.roundsLeft}轮)</span>`);
   if (st.bloatDebuff) chips.push(`<span class="mod-chip curse">🎈 ${sideLabel(st, st.bloatDebuff.targetSide)}良子大胃袋</span>`);
+  if (st.eggDebuff && st.eggDebuff.turnsLeft > 0) {
+    chips.push(`<span class="mod-chip curse">🥚 ${sideLabel(st, st.eggDebuff.targetSide)}变鸡蛋(${st.eggDebuff.turnsLeft}回合)</span>`);
+  }
+  if (st.tethers && st.tethers.length > 0) chips.push(`<span class="mod-chip table">⛓️ 锁链×${st.tethers.length}</span>`);
+  if (st.powderKegs && st.powderKegs.length > 0) chips.push(`<span class="mod-chip curse">🧨 火药桶×${st.powderKegs.length}</span>`);
   if (st.frozenBalls && st.frozenBalls.length > 0) chips.push(`<span class="mod-chip table">🧊 定身×${st.frozenBalls.length}</span>`);
   if (st.pendingPhantomCues && st.pendingPhantomCues.length > 0) {
     chips.push(`<span class="mod-chip cue">👥 幻影白送杆×${st.pendingPhantomCues.length}</span>`);
@@ -935,6 +993,7 @@ function renderBanner() {
       gravity_well: '🌌 地爆天星引力聚球中…',
       tornado_sweep: '🌪️ 龙卷风过境卷飞群球中…',
       cannon: '💣 台球加农炮高速轰射中…',
+      meteor_shower: '☄️ 灭世陨石雨连环轰炸中…',
       lottery: st.lotteryQueue ? `🎰 疯癫大乐透开奖中（第 ${st.lotteryQueue.stepIndex || 1}/5 张）…` : '🎰 疯癫大乐透逐张开奖中…',
     };
     textEl.textContent = simLabels[st.simMode] || '🎱 物理碰撞结算中…';
@@ -949,6 +1008,9 @@ function renderBanner() {
       ? Math.min(CONST.FREEZE_MAX_TARGETS, Math.max(0, getRemainingOwnBalls(st, opp).filter(b => !b.frozen && !isFrozenBall(st, b)).length - 1))
       : 0;
     const selFreezeCount = (targeting.selectedBallIds || []).length;
+    const maxKegs = cid === 'powder_keg'
+      ? Math.min(CONST.KEG_MAX_TARGETS, st.balls.filter(b => !b.pocketed && b.type === 'object' && !b.powderKeg && !isPowderKegBall(st, b)).length)
+      : 0;
     const hints = {
       overpass: targeting.step === 1 ? '🛣️ 第 1 步：点击空位放高架入口（耐久3球）' : '🛣️ 第 2 步：点击任意球袋或地洞作为出口',
       portal_pockets: targeting.step === 1 ? '🚪 第 1 步：点击第 1 个球袋' : '🚪 第 2 步：点击另 1 个不同球袋',
@@ -958,7 +1020,7 @@ function renderBanner() {
       snowball: '☃️ 点击方向放出暴走雪球',
       snowball_trio: '☃️ 点击中心方向，扇形齐发 3 颗暴走雪球！',
       paint_bomb: '🎨 点击台面将圈内己方彩球永久刷漆变敌球',
-      star_laser: '⚡ 从白球瞄准方向（自动显示 3 次库边折线反弹），左键发射！',
+      star_laser: '⚡ 从白球瞄准方向（自动显示库边折线反弹），左键发射！',
       call_pocket: '🎯 点击 1 个球袋押注：下杆进己球 +4💎+2🃏',
       gold_ball: '🌕 避开红色禁袋圈与白球圈，点击空位召唤财神金球',
       wind_gust: '💨 点击台面吹出一口气浪，轻推周边群球',
@@ -971,17 +1033,33 @@ function renderBanner() {
         ? '💣 第 1 步：点击台面任意 1 颗未冻结彩球装填炮弹'
         : '💣 第 2 步：点击发射方向高速轰出（炮弹自身不进袋）！',
       freeze_balls: `🧊 点击敌方彩球切换定身（已选 ${selFreezeCount}/${maxFreeze} 颗，至少留 1 颗给对手）`,
+      fate_tether: targeting.step === 1
+        ? '⛓️ 第 1 步：点击任意第 1 颗彩球或黑 8'
+        : '⛓️ 第 2 步：点击另 1 颗球拴上高弹光链（持续 2 轮）！',
+      powder_keg: `🧨 点击普通彩球装上火药桶（已选 ${selFreezeCount}/${maxKegs} 颗，撞击引爆并连爆）`,
+      meteor_shower: '☄️ 点击轰炸中心区，连砸 4 颗陨石炸飞群球并砸出熔岩球坑！',
     };
     textEl.textContent = (targeting.cardId === 'copy_homework' ? '📋【抄作业】' : '') + (hints[cid] || '选择目标');
     let actHtml = '';
     if (cid === 'freeze_balls' && selFreezeCount > 0) {
       actHtml += `<button class="pill-btn" id="confirmFreezeBtn">✅ 确认定身 (${selFreezeCount}颗)</button>`;
+    } else if (cid === 'powder_keg' && selFreezeCount > 0) {
+      actHtml += `<button class="pill-btn" id="confirmKegBtn">🧨 确认装雷 (${selFreezeCount}颗)</button>`;
     }
     actHtml += `<button class="pill-btn danger-btn" id="cancelTargetBtn">✕ 取消</button>`;
     actEl.innerHTML = actHtml;
     const confirmBtn = document.getElementById('confirmFreezeBtn');
     if (confirmBtn) {
       confirmBtn.onclick = () => {
+        const { cardIndex, selectedBallIds } = targeting;
+        targeting = null;
+        activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { ballIds: [...selectedBallIds] } });
+        updateUI();
+      };
+    }
+    const confirmKegBtn = document.getElementById('confirmKegBtn');
+    if (confirmKegBtn) {
+      confirmKegBtn.onclick = () => {
         const { cardIndex, selectedBallIds } = targeting;
         targeting = null;
         activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { ballIds: [...selectedBallIds] } });
@@ -1310,6 +1388,57 @@ function handleTargetingMouseDown(x, y) {
     }
     tg.selectedBallIds = sel;
     updateUI();
+  } else if (cid === 'fate_tether') {
+    let best = null;
+    let bestD = Infinity;
+    for (const b of latestView.balls) {
+      if (b.pocketed || (b.type !== 'object' && b.type !== 'eight')) continue;
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+    }
+    if (!best) return;
+    if (tg.step === 1) {
+      tg.selectedBallIds = [best.id];
+      tg.step = 2;
+      updateUI();
+    } else {
+      const firstId = tg.selectedBallIds[0];
+      if (best.id === firstId) return;
+      const { cardIndex } = tg;
+      targeting = null;
+      activeTransport.sendCommand({
+        type: 'play_card',
+        handIndex: cardIndex,
+        payload: { ballIdA: firstId, ballIdB: best.id },
+      });
+    }
+  } else if (cid === 'powder_keg') {
+    const candidates = latestView.balls.filter(
+      b => !b.pocketed && b.type === 'object' && !b.powderKeg && !isPowderKegBall(latestView, b)
+    );
+    const maxKegs = Math.min(CONST.KEG_MAX_TARGETS, candidates.length);
+    let best = null;
+    let bestD = Infinity;
+    for (const b of candidates) {
+      const d = Math.hypot(x - b.x, y - b.y);
+      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+    }
+    if (!best) return;
+    const sel = tg.selectedBallIds || [];
+    const idx = sel.indexOf(best.id);
+    if (idx !== -1) {
+      sel.splice(idx, 1);
+    } else if (sel.length < maxKegs) {
+      sel.push(best.id);
+    } else {
+      presentationQueue.enqueue({ title: `最多点选 ${maxKegs} 颗彩球装雷！`, color: '#fbbf24', duration: 0.9 });
+    }
+    tg.selectedBallIds = sel;
+    updateUI();
+  } else if (cid === 'meteor_shower') {
+    const { cardIndex } = tg;
+    targeting = null;
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
   } else if (cid === 'paint_bomb') {
     const { cardIndex } = tg;
     targeting = null;
