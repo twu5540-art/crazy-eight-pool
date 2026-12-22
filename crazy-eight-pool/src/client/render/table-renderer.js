@@ -1,0 +1,930 @@
+// Classic Billiard Parlor Table Renderer (Warm Wood Rails + Burgundy/Emerald Top-Lit Felt + QQ Ghost Ball)
+import { CONST } from '../../engine/constants.js';
+import {
+  findPocketByUid,
+  getAllPockets,
+  getCueBall,
+  getPlayBounds,
+  getPocketCaptureRadius,
+  isBloatedBall,
+  isMatchPoint,
+  isOpenTable,
+} from '../../engine/cards.js';
+import {
+  getPaintBombTargets,
+  getStarLaserTargets,
+  isLegalCircleSpot,
+  isLegalCueSpot,
+} from '../../engine/helpers.js';
+
+const FELT_THEMES = {
+  burgundy: {
+    name: '经典酒红',
+    railEdge: '#3e1e18',
+    feltCenter: '#6e3338',
+    feltMid: '#552429',
+    feltOuter: '#351418',
+    cushionInner: '#40181d',
+    lineColor: 'rgba(255, 240, 220, 0.16)',
+  },
+  emerald: {
+    name: '经典祖母绿',
+    railEdge: '#0e3c2b',
+    feltCenter: '#187856',
+    feltMid: '#10583f',
+    feltOuter: '#083626',
+    cushionInner: '#0c3a2a',
+    lineColor: 'rgba(255, 255, 255, 0.14)',
+  },
+};
+
+export function createTableRenderer(canvas) {
+  const ctx = canvas.getContext('2d');
+  let feltTheme = 'burgundy'; // Default matches user's classic QQ Billiards screenshot!
+  let animTime = 0;
+  let screenShake = 0;
+  const vfxList = [];
+
+  function drawRoundedRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBadge(x, y, text, color) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 11.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#0c1018';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '900 9.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  function drawLaserBandStrip(x1, y1, x2, y2, halfW, fillStyle, strokeStyle, bounds) {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let len = Math.hypot(dx, dy);
+    if (len < 1) { dx = 1; dy = 0; len = 1; }
+    const angle = Math.atan2(dy / len, dx / len);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
+    ctx.clip();
+    ctx.translate(x1, y1);
+    ctx.rotate(angle);
+    ctx.fillStyle = fillStyle;
+    ctx.fillRect(-1400, -halfW, 2800, halfW * 2);
+    if (strokeStyle) {
+      ctx.strokeStyle = strokeStyle;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(-1400, -halfW, 2800, halfW * 2);
+    }
+    ctx.restore();
+  }
+
+  function drawWoodFrame(state, theme) {
+    // Rich warm walnut & maple frame inspired by classic QQ Billiards
+    const outerGrad = ctx.createLinearGradient(0, 0, 0, CONST.CANVAS_H);
+    outerGrad.addColorStop(0, '#a46434');
+    outerGrad.addColorStop(0.18, '#7c4520');
+    outerGrad.addColorStop(0.5, '#592e15');
+    outerGrad.addColorStop(0.84, '#7e4822');
+    outerGrad.addColorStop(1, '#4a2410');
+    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    ctx.fillStyle = outerGrad;
+    ctx.fill();
+
+    // Subtle wood-grain horizontal highlights
+    ctx.save();
+    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255, 224, 178, 0.08)';
+    ctx.lineWidth = 2;
+    for (let y = 18; y < CONST.CANVAS_H - 12; y += 11) {
+      ctx.beginPath();
+      ctx.moveTo(18, y);
+      ctx.bezierCurveTo(320, y + 4, 720, y - 4, CONST.CANVAS_W - 18, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Outer brass / special-effect rim
+    drawRoundedRect(18, 10, CONST.CANVAS_W - 36, CONST.CANVAS_H - 20, 26);
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = state.blackHolePartyTurn
+      ? '#a78bfa'
+      : state.blindBox
+        ? '#c084fc'
+        : '#d4a359';
+    ctx.stroke();
+
+    // Brass decorative diamonds along top & bottom rails
+    ctx.fillStyle = '#f3d088';
+    const diamondXs = [210, 365, 675, 830];
+    for (const dx of diamondXs) {
+      for (const dy of [30, CONST.CANVAS_H - 30]) {
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        ctx.restore();
+      }
+    }
+
+    // Inner cushion bevel
+    drawRoundedRect(
+      CONST.BASE_LEFT - 14,
+      CONST.BASE_TOP - 14,
+      CONST.BASE_WIDTH + 28,
+      CONST.BASE_HEIGHT + 28,
+      14
+    );
+    ctx.fillStyle = theme.cushionInner;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.stroke();
+
+    // Top-lit parlor felt radial gradient
+    const feltGrad = ctx.createRadialGradient(
+      CONST.TABLE_CX, CONST.TABLE_CY, 30,
+      CONST.TABLE_CX, CONST.TABLE_CY, 560
+    );
+    feltGrad.addColorStop(0, theme.feltCenter);
+    feltGrad.addColorStop(0.65, theme.feltMid);
+    feltGrad.addColorStop(1, theme.feltOuter);
+    ctx.fillStyle = feltGrad;
+    ctx.fillRect(CONST.BASE_LEFT, CONST.BASE_TOP, CONST.BASE_WIDTH, CONST.BASE_HEIGHT);
+
+    // Subtle inner shadow under cushions
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(CONST.BASE_LEFT + 2, CONST.BASE_TOP + 2, CONST.BASE_WIDTH - 4, CONST.BASE_HEIGHT - 4);
+    ctx.restore();
+  }
+
+  function drawBall(state, b, elevated) {
+    const masked = b.masked || b.type === 'masked';
+    const bloated = !masked && isBloatedBall(state, b);
+    const timid = !masked && b.type === 'eight' && state.timidEight && state.timidEight.roundsLeft > 0;
+    const drawR = elevated ? b.r * 1.15 : b.r;
+    const yLift = elevated ? -10 : 0;
+    const bx = b.x;
+    const by = b.y + yLift;
+
+    ctx.save();
+
+    // Soft parlor drop shadow
+    ctx.beginPath();
+    ctx.arc(b.x + (elevated ? 6 : 2.5), b.y + (elevated ? 10 : 3.5), drawR, 0, Math.PI * 2);
+    ctx.fillStyle = elevated ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.42)';
+    ctx.fill();
+
+    // Active Cue Form aura
+    if (b.type === 'cue' && state.activeCueCard) {
+      const col = state.activeCueCard === 'cue_shovel' ? '#fbbf24' : '#a78bfa';
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR + 5 + Math.sin(animTime * 9) * 2, 0, Math.PI * 2);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+
+    // Black 8 Unsealed Shield Ring vs Match-Point Unlock Aura!
+    if (!masked && b.type === 'eight') {
+      const matchPt = isMatchPoint(state, state.turn);
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR + 5 + Math.sin(animTime * (matchPt ? 10 : 4)) * 1.8, 0, Math.PI * 2);
+      if (matchPt) {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Neutral Golden Ball radiant halo
+    if (b.type === 'gold_ball') {
+      const gHalo = ctx.createRadialGradient(bx, by, drawR * 0.5, bx, by, drawR + 14);
+      gHalo.addColorStop(0, 'rgba(254, 240, 138, 0.65)');
+      gHalo.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR + 14, 0, Math.PI * 2);
+      ctx.fillStyle = gHalo;
+      ctx.fill();
+    }
+
+    // Bloated pulsing warning rim
+    if (bloated) {
+      ctx.beginPath();
+      ctx.arc(bx, by, drawR + 3 + Math.sin(animTime * 7) * 1.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.78)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    // Ball body
+    ctx.beginPath();
+    ctx.arc(bx, by, drawR, 0, Math.PI * 2);
+    ctx.save();
+    ctx.clip();
+
+    if (masked) {
+      const mg = ctx.createRadialGradient(bx - drawR * 0.3, by - drawR * 0.3, 2, bx, by, drawR);
+      mg.addColorStop(0, '#312e81');
+      mg.addColorStop(0.6, '#1e1b4b');
+      mg.addColorStop(1, '#09071a');
+      ctx.fillStyle = mg;
+      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    } else if (b.type === 'gold_ball') {
+      const gg = ctx.createRadialGradient(bx - drawR * 0.3, by - drawR * 0.3, 2, bx, by, drawR);
+      gg.addColorStop(0, '#fef9c3');
+      gg.addColorStop(0.45, '#fbbf24');
+      gg.addColorStop(1, '#b45309');
+      ctx.fillStyle = gg;
+      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    } else if (b.style === 'stripe') {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(bx - drawR, by - drawR * 0.56, drawR * 2, drawR * 1.12);
+    } else if (b.style === 'cue') {
+      ctx.fillStyle = state.activeCueCard === 'cue_bowling' ? '#e2e8f0' : '#f8fafc';
+      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    } else {
+      ctx.fillStyle = b.color;
+      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    }
+
+    // 3D glossy specular shading
+    const shade = ctx.createRadialGradient(bx - drawR * 0.34, by - drawR * 0.34, drawR * 0.08, bx, by, drawR * 1.08);
+    shade.addColorStop(0, 'rgba(255,255,255,0.56)');
+    shade.addColorStop(0.4, 'rgba(255,255,255,0.06)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.48)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    ctx.restore();
+
+    // Rim
+    ctx.beginPath();
+    ctx.arc(bx, by, drawR, 0, Math.PI * 2);
+    ctx.lineWidth = masked ? 2 : b.type === 'eight' || b.type === 'gold_ball' ? 2 : b.isExtra ? 1.8 : 1;
+    ctx.strokeStyle = masked
+      ? '#c084fc'
+      : b.type === 'gold_ball'
+        ? '#fef08a'
+        : b.type === 'eight'
+          ? '#fbbf24'
+          : b.isExtra
+            ? '#fde047'
+            : 'rgba(0,0,0,0.4)';
+    ctx.stroke();
+
+    // Markings
+    if (masked) {
+      ctx.fillStyle = '#f5d0fe';
+      ctx.font = '900 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', bx, by + 1);
+    } else if (b.type === 'gold_ball') {
+      ctx.fillStyle = '#451a03';
+      ctx.font = '900 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('¥', bx, by + 0.5);
+    } else if (timid) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(bx - 4, by - 2.5, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(bx + 4, by - 2.5, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      const jitter = Math.sin(animTime * 22) * 0.8;
+      ctx.beginPath(); ctx.arc(bx - 4 + jitter, by - 2.5, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(bx + 4 + jitter, by - 2.5, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(bx, by + 4.2, 2.8, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath(); ctx.arc(bx + drawR - 1, by - drawR + 3, 2.4, 0, Math.PI * 2); ctx.fill();
+    } else if (b.type === 'object' || b.type === 'eight') {
+      ctx.beginPath();
+      ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 8.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.isExtra ? '★' : String(b.num), bx, by + 0.5);
+    } else if (b.type === 'cue') {
+      if (state.activeCueCard === 'cue_bowling') {
+        ctx.fillStyle = '#334155';
+        ctx.beginPath(); ctx.arc(bx - 6, by - 6, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx + 4, by - 7, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx - 1, by + 4, 3.6, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(bx + 3, by - 3, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = state.activeCueCard === 'cue_shovel' ? '#f59e0b' : '#2563eb';
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // Classic PC QQ-Billiards Aiming Overlay:
+  // 1:1 4-dot Ghost Ball at cursor (or locked distance) + fine dotted line + maple cue stick.
+  // ZERO collision snap, ZERO post-collision deflection arrow, ZERO rail reflection!
+  function drawQQAimOverlay(state, cue, angle, power, locked, ghostDist, isHuman) {
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const gx = cue.x + ux * ghostDist;
+    const gy = cue.y + uy * ghostDist;
+
+    ctx.save();
+
+    // 1. Fine white dotted aiming line (authentic QQ Billiards aesthetic!)
+    ctx.beginPath();
+    ctx.moveTo(cue.x + ux * (cue.r + 3), cue.y + uy * (cue.r + 3));
+    ctx.lineTo(gx - ux * (cue.r + 2), gy - uy * (cue.r + 2));
+    ctx.strokeStyle = locked ? 'rgba(253, 224, 71, 0.88)' : 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = locked ? 2.1 : 1.7;
+    ctx.setLineDash([2, 8]);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2. Classic 4-dot Ghost Ball (1:1 exact cue.r size — scales to 2.2x with Giant Bowling Ball!)
+    ctx.beginPath();
+    ctx.arc(gx, gy, cue.r, 0, Math.PI * 2);
+    ctx.fillStyle = locked ? 'rgba(253, 224, 71, 0.22)' : 'rgba(255, 255, 255, 0.24)';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = locked ? '#fde047' : 'rgba(255, 255, 255, 0.88)';
+    ctx.stroke();
+
+    // 4 classic inner reticle dots like the QQ Billiards screenshot
+    const dotOff = cue.r * 0.42;
+    ctx.fillStyle = locked ? '#fde047' : '#1e293b';
+    for (const [ox, oy] of [[dotOff, 0], [-dotOff, 0], [0, dotOff], [0, -dotOff]]) {
+      ctx.beginPath();
+      ctx.arc(gx + ox, gy + oy, Math.max(1.5, cue.r * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Tapered classic maple cue stick (smoothly pulls back in sync with oscillating power!)
+    const pullback = locked ? 16 + power * 88 : 16;
+    const stickLen = 250;
+    const tipX = cue.x - ux * (cue.r + pullback);
+    const tipY = cue.y - uy * (cue.r + pullback);
+    const buttX = tipX - ux * stickLen;
+    const buttY = tipY - uy * stickLen;
+
+    // Cue shadow on felt
+    ctx.beginPath();
+    ctx.moveTo(buttX + 4, buttY + 6);
+    ctx.lineTo(tipX + 4, tipY + 6);
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 7.5;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    // Main cue shaft gradient
+    ctx.beginPath();
+    ctx.moveTo(buttX, buttY);
+    ctx.lineTo(tipX, tipY);
+    const stickGrad = ctx.createLinearGradient(buttX, buttY, tipX, tipY);
+    stickGrad.addColorStop(0, state.turn === 'p1' ? '#2c1810' : '#4a0d1d');
+    stickGrad.addColorStop(0.32, state.turn === 'p1' ? '#92400e' : '#9f1239');
+    stickGrad.addColorStop(0.36, '#f5d08a');
+    stickGrad.addColorStop(0.93, '#fde68a');
+    stickGrad.addColorStop(0.97, '#f8fafc');
+    stickGrad.addColorStop(1, '#38bdf8');
+    ctx.strokeStyle = stickGrad;
+    ctx.lineWidth = 6.5;
+    ctx.stroke();
+
+    // Lock status whisper near cue ball
+    if (isHuman && locked) {
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '800 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`已锁线 · 力度 ${Math.round(power * 100)}%（左键/空格出杆 · 右键取消）`, cue.x, cue.y - cue.r - 16);
+    }
+
+    ctx.restore();
+  }
+
+  function renderTargetingPreview(state, targeting, mouseX, mouseY, bounds, allPockets) {
+    const cid = targeting.cardId;
+    const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
+
+    if (cid === 'gold_ball') {
+      const ok = isLegalCircleSpot(state, mouseX, mouseY, CONST.BALL_R, {
+        minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+        pocketPadding: 18,
+        ballPadding: 5,
+      });
+      const cue = getCueBall(state);
+      ctx.save();
+      if (cue && !cue.pocketed) {
+        // Show minimum distance ring around cue ball
+        ctx.beginPath();
+        ctx.arc(cue.x, cue.y, CONST.GOLD_BALL_MIN_CUE_DIST, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, CONST.BALL_R, 0, Math.PI * 2);
+      ctx.fillStyle = ok ? 'rgba(251, 191, 36, 0.6)' : 'rgba(239, 68, 68, 0.5)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = ok ? '#fef08a' : '#ef4444';
+      ctx.stroke();
+      ctx.restore();
+    } else if (cid === 'overpass') {
+      if (targeting.step === 1) {
+        const ok = isLegalCircleSpot(state, mouseX, mouseY, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 });
+        ctx.save();
+        ctx.beginPath(); ctx.arc(mouseX, mouseY, CONST.OVERPASS_ENTRY_R, 0, Math.PI * 2);
+        ctx.fillStyle = ok ? 'rgba(56, 189, 248, 0.42)' : 'rgba(239, 68, 68, 0.45)';
+        ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = ok ? '#38bdf8' : '#ef4444'; ctx.stroke();
+        ctx.restore();
+      } else {
+        const e = targeting.entryPos;
+        ctx.save();
+        ctx.beginPath(); ctx.arc(e.x, e.y, CONST.OVERPASS_ENTRY_R, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.55)'; ctx.fill();
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; ctx.stroke();
+        for (const p of allPockets) {
+          const hover = Math.hypot(mouseX - p.x, mouseY - p.y) <= getPocketCaptureRadius(state, p) + 20;
+          ctx.beginPath(); ctx.arc(p.x, p.y, getPocketCaptureRadius(state, p) + 8, 0, Math.PI * 2);
+          ctx.strokeStyle = hover ? '#fbbf24' : '#38bdf8';
+          ctx.lineWidth = hover ? 4 : 2.5;
+          ctx.stroke();
+          if (hover) {
+            ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(p.x, p.y);
+            ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 4; ctx.setLineDash([10, 6]); ctx.stroke(); ctx.setLineDash([]);
+          }
+        }
+        ctx.restore();
+      }
+    } else if (cid === 'portal_pockets' || cid === 'call_pocket') {
+      ctx.save();
+      for (const p of allPockets) {
+        if (cid === 'portal_pockets' && targeting.firstPocketUid === p.uid) {
+          ctx.beginPath(); ctx.arc(p.x, p.y, getPocketCaptureRadius(state, p) + 10, 0, Math.PI * 2);
+          ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 4; ctx.stroke();
+          continue;
+        }
+        const hover = Math.hypot(mouseX - p.x, mouseY - p.y) <= getPocketCaptureRadius(state, p) + 22;
+        ctx.beginPath(); ctx.arc(p.x, p.y, getPocketCaptureRadius(state, p) + (hover ? 12 : 7), 0, Math.PI * 2);
+        ctx.strokeStyle = hover ? '#fbbf24' : cid === 'portal_pockets' ? '#e879f9' : '#fde047';
+        ctx.lineWidth = hover ? 4 : 2.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (cid === 'snowball') {
+      const cue = getCueBall(state);
+      if (cue && !cue.pocketed) {
+        const dx = mouseX - cue.x;
+        const dy = mouseY - cue.y;
+        const l = Math.hypot(dx, dy) || 1;
+        const ux = dx / l;
+        const uy = dy / l;
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(cue.x, cue.y); ctx.lineTo(cue.x + ux * 220, cue.y + uy * 220);
+        ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(cue.x + ux * 36, cue.y + uy * 36, 17, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.55)'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.restore();
+      }
+    } else if (cid === 'paint_bomb') {
+      const { own, allCovered } = getPaintBombTargets(state, state.turn, mouseX, mouseY);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(mouseX, mouseY, CONST.PAINT_BOMB_R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.16)'; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fbbf24'; ctx.setLineDash([8, 6]); ctx.stroke(); ctx.setLineDash([]);
+      if (blindActive) {
+        allCovered.forEach((b) => {
+          if (b.type === 'cue') return;
+          ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2.5; ctx.stroke();
+        });
+      } else {
+        own.forEach((b) => {
+          ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.5; ctx.stroke();
+          ctx.fillStyle = '#fef08a'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('刷漆', b.x, b.y - b.r - 8);
+        });
+      }
+      ctx.restore();
+    } else if (cid === 'star_laser') {
+      const drag = targeting.laserDrag;
+      let x1, y1, x2, y2;
+      if (drag && drag.active) {
+        x1 = drag.x1; y1 = drag.y1; x2 = drag.x2; y2 = drag.y2;
+        if (Math.hypot(x2 - x1, y2 - y1) < 6) { x2 = x1 + 100; y2 = y1; }
+      } else {
+        const ang = targeting.hoverAngle || 0;
+        x1 = mouseX; y1 = mouseY;
+        x2 = mouseX + Math.cos(ang) * 120;
+        y2 = mouseY + Math.sin(ang) * 120;
+      }
+      drawLaserBandStrip(x1, y1, x2, y2, CONST.LASER_HALF_W, 'rgba(34, 211, 238, 0.18)', 'rgba(34, 211, 238, 0.88)', bounds);
+      const res = getStarLaserTargets(state, state.turn, x1, y1, x2, y2);
+      ctx.save();
+      if (blindActive) {
+        res.allCovered.forEach((b) => {
+          if (b.type === 'cue') return;
+          ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2.5; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+        });
+      } else {
+        res.harvestBalls.forEach((hb) => {
+          ctx.beginPath(); ctx.arc(hb.x, hb.y, hb.r + 7, 0, Math.PI * 2);
+          ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.5; ctx.stroke();
+        });
+        res.knockEnemyBalls.forEach(({ ball: eb }) => {
+          ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2.5; ctx.stroke();
+        });
+      }
+      ctx.restore();
+    }
+  }
+
+  function renderVFX(bounds) {
+    for (const v of vfxList) {
+      const t = Math.max(0, v.life / v.maxLife);
+      ctx.save();
+      if (v.type === 'ring') {
+        const curR = v.maxR * (1 - t * 0.72);
+        ctx.globalAlpha = t;
+        ctx.beginPath(); ctx.arc(v.x, v.y, curR, 0, Math.PI * 2);
+        ctx.strokeStyle = v.color; ctx.lineWidth = (v.lineWidth || 4) * t + 1; ctx.stroke();
+      } else if (v.type === 'beam') {
+        ctx.globalAlpha = t;
+        ctx.beginPath(); ctx.moveTo(v.x1, v.y1); ctx.lineTo(v.x2, v.y2);
+        ctx.strokeStyle = v.color; ctx.lineWidth = 6 * t + 1; ctx.stroke();
+      } else if (v.type === 'shovel_fan') {
+        const ang = Math.atan2(v.uy, v.ux);
+        ctx.globalAlpha = t * 0.75;
+        ctx.translate(v.x, v.y);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, v.reach * (1.06 - t * 0.28), -v.halfAngle, v.halfAngle);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.34)';
+        ctx.fill();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 4 * t + 1;
+        ctx.stroke();
+      } else if (v.type === 'free_laser') {
+        ctx.globalAlpha = t * 0.78;
+        drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, CONST.LASER_HALF_W, v.color, null, bounds);
+        ctx.globalAlpha = t;
+        drawLaserBandStrip(v.x1, v.y1, v.x2, v.y2, 7, '#ffffff', null, bounds);
+      } else if (v.type === 'paint_splash') {
+        ctx.globalAlpha = t * 0.45;
+        ctx.beginPath(); ctx.arc(v.x, v.y, v.r * (1.06 - t * 0.12), 0, Math.PI * 2);
+        ctx.fillStyle = '#fbbf24'; ctx.fill();
+        ctx.globalAlpha = t;
+        ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 5 * t; ctx.stroke();
+      } else if (v.type === 'mole_burrow') {
+        ctx.globalAlpha = t;
+        const popY = v.y - Math.sin(t * Math.PI) * 26;
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('🐹', v.x, popY);
+      } else if (v.type === 'spark') {
+        ctx.globalAlpha = t;
+        ctx.beginPath(); ctx.arc(v.x, v.y, v.r * t, 0, Math.PI * 2);
+        ctx.fillStyle = v.color; ctx.fill();
+      } else if (v.type === 'float_text') {
+        ctx.globalAlpha = Math.min(1, t * 1.8);
+        ctx.font = '900 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = v.color;
+        ctx.fillText(v.text, v.x, v.y - (1 - t) * 22);
+      }
+      ctx.restore();
+    }
+  }
+
+  return {
+    get feltTheme() { return feltTheme; },
+    toggleFeltTheme() {
+      feltTheme = feltTheme === 'burgundy' ? 'emerald' : 'burgundy';
+      return FELT_THEMES[feltTheme].name;
+    },
+    addShake(amount) {
+      screenShake = Math.max(screenShake, amount || 0);
+    },
+    spawnRing(x, y, maxR = 46, color = '#fbbf24', lineWidth = 4, life = 0.55) {
+      vfxList.push({ type: 'ring', x, y, maxR, color, lineWidth, life, maxLife: life });
+    },
+    spawnBeam(x1, y1, x2, y2, color = '#22d3ee', life = 0.72) {
+      vfxList.push({ type: 'beam', x1, y1, x2, y2, color, life, maxLife: life });
+    },
+    spawnShovelFan(x, y, ux, uy, reach, halfAngle) {
+      vfxList.push({ type: 'shovel_fan', x, y, ux, uy, reach, halfAngle, life: 0.62, maxLife: 0.62 });
+    },
+    spawnLaser(x1, y1, x2, y2, color = '#22d3ee') {
+      vfxList.push({ type: 'free_laser', x1, y1, x2, y2, color, life: 0.85, maxLife: 0.85 });
+    },
+    spawnPaintSplash(x, y, r) {
+      vfxList.push({ type: 'paint_splash', x, y, r, life: 0.85, maxLife: 0.85 });
+    },
+    spawnMole(x, y) {
+      vfxList.push({ type: 'mole_burrow', x, y, life: 1.0, maxLife: 1.0 });
+    },
+    spawnFloatText(x, y, text, color = '#fde047') {
+      vfxList.push({ type: 'float_text', x, y, text, color, life: 1.05, maxLife: 1.05 });
+    },
+    spawnSparks(x, y, color = '#fbbf24', count = 14) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 2.0 + Math.random() * 5.6;
+        vfxList.push({
+          type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+          color, life: 0.35 + Math.random() * 0.25, maxLife: 0.6, r: 2 + Math.random() * 2.5,
+        });
+      }
+    },
+    clearVFX() {
+      vfxList.length = 0;
+      screenShake = 0;
+    },
+
+    update(dtSec) {
+      animTime += dtSec;
+      if (screenShake > 0) screenShake = Math.max(0, screenShake - dtSec * 36);
+      for (let i = vfxList.length - 1; i >= 0; i--) {
+        const v = vfxList[i];
+        v.life -= dtSec;
+        if (v.type === 'spark') {
+          v.x += v.vx * dtSec * 60;
+          v.y += v.vy * dtSec * 60;
+          v.vx *= 0.92;
+          v.vy *= 0.92;
+        }
+        if (v.life <= 0) vfxList.splice(i, 1);
+      }
+    },
+
+    render(state, { qqState, targeting, isHumanTurn, aiAimPreview }) {
+      if (!state) return;
+      const theme = FELT_THEMES[feltTheme];
+      ctx.save();
+      ctx.clearRect(0, 0, CONST.CANVAS_W, CONST.CANVAS_H);
+
+      if (screenShake > 0.2) {
+        ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+      }
+
+      const bounds = getPlayBounds(state);
+      const allPockets = getAllPockets(state);
+
+      // 1. Parlor Wood Frame & Felt
+      drawWoodFrame(state, theme);
+
+      // Shrunk table overlay
+      if (bounds.shrunk) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(5, 9, 18, 0.72)';
+        ctx.fillRect(CONST.BASE_LEFT, CONST.BASE_TOP, CONST.BASE_WIDTH, bounds.top - CONST.BASE_TOP);
+        ctx.fillRect(CONST.BASE_LEFT, bounds.bottom, CONST.BASE_WIDTH, CONST.BASE_BOTTOM - bounds.bottom);
+        ctx.fillRect(CONST.BASE_LEFT, bounds.top, bounds.left - CONST.BASE_LEFT, bounds.height);
+        ctx.fillRect(bounds.right, bounds.top, CONST.BASE_RIGHT - bounds.right, bounds.height);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(bounds.left, bounds.top, bounds.width, bounds.height);
+        drawBadge(CONST.TABLE_CX, bounds.top - 22, `缩${state.shrink.roundsLeft}`, '#22d3ee');
+        ctx.restore();
+      }
+
+      // Classic felt markings (baulk line + center spot + foot spot)
+      ctx.strokeStyle = theme.lineColor;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bounds.left + bounds.width * 0.25, bounds.top);
+      ctx.lineTo(bounds.left + bounds.width * 0.25, bounds.bottom);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.beginPath(); ctx.arc(bounds.left + bounds.width * 0.25, CONST.TABLE_CY, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(CONST.TABLE_CX, CONST.TABLE_CY, 3, 0, Math.PI * 2); ctx.fill();
+
+      // 2. Portal Tether Lines
+      for (const portal of state.portals) {
+        const pA = findPocketByUid(state, portal.uidA);
+        const pB = findPocketByUid(state, portal.uidB);
+        if (pA && pB) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(232, 121, 249, 0.36)';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([8, 8]);
+          ctx.lineDashOffset = -animTime * 28;
+          ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      }
+
+      // 3. Pockets & Mole Holes (with Durability badges!)
+      for (const p of allPockets) {
+        const capR = getPocketCaptureRadius(state, p);
+
+        if (state.blackHolePartyTurn) {
+          ctx.save();
+          const bhGrad = ctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, 126);
+          bhGrad.addColorStop(0, 'rgba(88, 28, 135, 0.72)');
+          bhGrad.addColorStop(0.45, 'rgba(139, 92, 246, 0.26)');
+          bhGrad.addColorStop(1, 'rgba(139, 92, 246, 0)');
+          ctx.beginPath(); ctx.arc(p.x, p.y, 126, 0, Math.PI * 2);
+          ctx.fillStyle = bhGrad; ctx.fill();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(animTime * 2.9);
+          ctx.strokeStyle = '#c4b5fd'; ctx.lineWidth = 2.5; ctx.setLineDash([12, 10]);
+          ctx.beginPath(); ctx.arc(0, 0, capR, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+        }
+
+        if (p.isHole) {
+          ctx.save();
+          ctx.beginPath(); ctx.arc(p.x, p.y, capR + 7, 0, Math.PI * 2);
+          ctx.fillStyle = '#78350f'; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = '#d97706'; ctx.stroke();
+          ctx.restore();
+        }
+
+        // Pocket rim + deep dark drop
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, capR, 0, Math.PI * 2);
+        ctx.fillStyle = state.blackHolePartyTurn ? '#090314' : p.isHole ? '#1c1008' : '#050608';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = state.blackHolePartyTurn ? '#a78bfa' : p.isHole ? '#f59e0b' : '#2a1a12';
+        ctx.stroke();
+
+        if (p.isHole) {
+          drawBadge(p.x, p.y - capR - 11, `×${p.usesLeft}`, '#f59e0b');
+        }
+
+        const linkedPortal = state.portals.find(pt => pt.uidA === p.uid || pt.uidB === p.uid);
+        if (linkedPortal) {
+          const isA = linkedPortal.uidA === p.uid;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(animTime * (isA ? 3.5 : -3.5));
+          ctx.beginPath(); ctx.arc(0, 0, capR + 5, 0, Math.PI * 2);
+          ctx.strokeStyle = isA ? '#22d3ee' : '#e879f9'; ctx.lineWidth = 3.5; ctx.setLineDash([10, 6]); ctx.stroke();
+          ctx.restore();
+          drawBadge(p.x + 17, p.y + 17, `传${linkedPortal.roundsLeft}`, isA ? '#22d3ee' : '#e879f9');
+        }
+
+        if (state.callPocketBet && !state.callPocketBet.resolved && state.callPocketBet.pocketUid === p.uid) {
+          ctx.save();
+          const pulse = Math.sin(animTime * 8) * 3;
+          ctx.beginPath(); ctx.arc(p.x, p.y, capR + 10 + pulse, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.5; ctx.stroke();
+          ctx.fillStyle = '#fde047'; ctx.font = '900 11px sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText('🎯 押注!', p.x, p.y - capR - 12);
+          ctx.restore();
+        }
+      }
+
+      // 4. Overpass Entry Ramps (with Durability badges!)
+      for (const ov of state.overpasses) {
+        ctx.save();
+        const pulse = Math.sin(animTime * 6) * 2.5;
+        ctx.beginPath(); ctx.arc(ov.entryX, ov.entryY, ov.entryR + 4 + pulse, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)'; ctx.fill();
+        ctx.beginPath(); ctx.arc(ov.entryX, ov.entryY, ov.entryR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(14, 116, 144, 0.55)'; ctx.fill();
+        ctx.lineWidth = 3; ctx.strokeStyle = '#38bdf8'; ctx.stroke();
+        ctx.fillStyle = '#e0f2fe'; ctx.font = '900 10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('入口', ov.entryX, ov.entryY);
+        drawBadge(ov.entryX - 18, ov.entryY - 18, `×${ov.usesLeft}`, '#38bdf8');
+        ctx.restore();
+      }
+
+      // 5. Targeting Preview
+      if (targeting && qqState.mouseInside && !state.privacyCurtain) {
+        renderTargetingPreview(state, targeting, qqState.mouseX, qqState.mouseY, bounds, allPockets);
+      }
+
+      // 6. Free Ball Placement Preview
+      if (state.phase === 'placing' && !targeting && !state.privacyCurtain && isHumanTurn) {
+        const cue = getCueBall(state);
+        const r = cue ? cue.r : CONST.BALL_R;
+        const ok = isLegalCueSpot(state, qqState.mouseX, qqState.mouseY);
+        ctx.save();
+        ctx.beginPath(); ctx.arc(qqState.mouseX, qqState.mouseY, r, 0, Math.PI * 2);
+        ctx.fillStyle = ok ? 'rgba(255,255,255,0.72)' : 'rgba(239,68,68,0.5)'; ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = ok ? '#34d399' : '#ef4444'; ctx.stroke();
+        ctx.restore();
+      }
+
+      // 7. Ground Balls
+      for (const b of state.balls) {
+        if (b.pocketed || b.overpassRide) continue;
+        if (b.type === 'cue' && state.phase === 'placing' && !targeting && isHumanTurn) continue;
+        drawBall(state, b, false);
+      }
+
+      // 8. Elevated Overpass Tracks + Riding Balls
+      for (const ov of state.overpasses) {
+        const exitP = findPocketByUid(state, ov.exitUid);
+        if (!exitP) continue;
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(ov.entryX, ov.entryY); ctx.lineTo(exitP.x, exitP.y);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)'; ctx.lineWidth = 20; ctx.lineCap = 'round'; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ov.entryX, ov.entryY); ctx.lineTo(exitP.x, exitP.y);
+        ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3; ctx.setLineDash([12, 10]); ctx.lineDashOffset = -animTime * 68; ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      for (const b of state.balls) {
+        if (!b.pocketed && b.overpassRide) drawBall(state, b, true);
+      }
+
+      // 9. Runaway Snowball
+      if (state.snowball && state.snowball.active) {
+        const sb = state.snowball;
+        ctx.save();
+        ctx.translate(sb.x, sb.y);
+        const glow = ctx.createRadialGradient(0, 0, sb.r * 0.3, 0, 0, sb.r + 16);
+        glow.addColorStop(0, 'rgba(224, 242, 254, 0.85)');
+        glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.beginPath(); ctx.arc(0, 0, sb.r + 16, 0, Math.PI * 2); ctx.fillStyle = glow; ctx.fill();
+        ctx.rotate(sb.rot);
+        const g = ctx.createRadialGradient(-sb.r * 0.3, -sb.r * 0.3, 3, 0, 0, sb.r);
+        g.addColorStop(0, '#ffffff'); g.addColorStop(0.65, '#bae6fd'); g.addColorStop(1, '#38bdf8');
+        ctx.beginPath(); ctx.arc(0, 0, sb.r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = '#e0f2fe'; ctx.stroke();
+        ctx.restore();
+      }
+
+      // 10. Human QQ Billiards Aiming Overlay
+      if (isHumanTurn && state.phase === 'aiming' && state.shotsRemaining > 0 && !targeting && !state.privacyCurtain) {
+        const cue = getCueBall(state);
+        if (cue && !cue.pocketed && (qqState.mouseInside || qqState.locked)) {
+          const ghostDist = qqState.locked
+            ? 240
+            : Math.max(cue.r * 2.2, Math.hypot(qqState.mouseX - cue.x, qqState.mouseY - cue.y));
+          drawQQAimOverlay(state, cue, qqState.angle, qqState.power, qqState.locked, ghostDist, true);
+        }
+      }
+
+      // 11. AI Telegraph Aim Preview
+      if (aiAimPreview && !isHumanTurn && state.phase === 'aiming') {
+        const cue = getCueBall(state);
+        if (cue && !cue.pocketed) {
+          drawQQAimOverlay(state, cue, aiAimPreview.angle, aiAimPreview.power, true, 220, false);
+        }
+      }
+
+      // 12. Open Table / Black 8 Status Subtle Corner Watermark
+      if (isOpenTable(state)) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 245, 225, 0.55)';
+        ctx.font = '800 11px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(state.totalShots === 0 ? 'OPEN TABLE · 开球杆（不锁花色）' : 'OPEN TABLE · 首个合法进袋球定花色', CONST.BASE_LEFT + 10, CONST.BASE_TOP - 22);
+        ctx.restore();
+      }
+
+      // 13. VFX Layer
+      renderVFX(bounds);
+      ctx.restore();
+    },
+  };
+}

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>疯癫中八台球 · Crazy Eight Pool</title>
+  <link rel="stylesheet" href="./styles/theme.css" />
+</head>
+<body>
+<div class="client-shell">
+  <!-- LAUNCH LOBBY OVERLAY -->
+  <section class="lobby-overlay" id="lobbyOverlay">
+    <div class="lobby-card">
+      <div class="lobby-crest">🎱</div>
+      <h1 class="lobby-title">疯癫中八台球</h1>
+      <p class="lobby-sub">QQ 桌球经典手感 × 炉石法力奥秘博弈 × 万宁狂暴物理改桌</p>
+
+      <div class="lobby-modes">
+        <button class="mode-tile primary-tile" id="lobbyPveBtn">
+          <span class="tile-icon">🤖</span>
+          <span class="tile-title">人机对战</span>
+          <span class="tile-desc">随时开局 · 无作弊 AI · 逐张演出节奏</span>
+        </button>
+        <button class="mode-tile" id="lobbyPvpBtn">
+          <span class="tile-icon">👥</span>
+          <span class="tile-title">本地双人 1v1</span>
+          <span class="tile-desc">同屏热座 · 换手隐私遮罩保护手牌暗谋</span>
+        </button>
+        <button class="mode-tile disabled-tile" id="lobbyOnlineBtn" title="将于里程碑 M2 正式开放">
+          <span class="tile-badge">M2 开放</span>
+          <span class="tile-icon">🌐</span>
+          <span class="tile-title">好友线上开房</span>
+          <span class="tile-desc">6 位房间号 · 单点权威防透视 · 实时观瞄</span>
+        </button>
+        <button class="mode-tile" id="lobbyGalleryBtn">
+          <span class="tile-icon">📖</span>
+          <span class="tile-title">26 卡图鉴 & 规则</span>
+          <span class="tile-desc">黑8未解封护盾 · 开球定花色 · 重做卡表</span>
+        </button>
+      </div>
+
+      <div class="lobby-footer">
+        <button class="pill-btn" id="lobbyFeltBtn">🎨 台呢主题：经典酒红</button>
+        <span class="lobby-hint">左键锁线/出杆 · 右键取消 · ←/→ 微调 · 右下角白球加塞 & 绿色扎杆角度</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TOP GAME BAR -->
+  <header class="topbar">
+    <div class="side-hud p1-hud">
+      <div class="side-badge p1" id="p1Badge">🎯 玩家 · 未定</div>
+      <div class="ball-rack-mini" id="p1BallsHud"></div>
+      <div class="mana-pill" id="p1ManaPill"><span class="mana-gem"></span><span id="p1ManaHud">3 / 3</span></div>
+      <span class="deck-stat" id="p1DeckHud">牌库 47</span>
+    </div>
+
+    <div class="center-hud">
+      <span class="turn-pill p1" id="turnBadge">玩家 回合</span>
+      <span class="shot-pill" id="shotBadge">首杆</span>
+      <span class="revenge-pill" id="revengeBadge">复仇: +0费/+0牌</span>
+      <button class="end-turn-btn" id="endTurnBtn" disabled>⏭ 结束回合</button>
+      <div class="mini-tools">
+        <button class="icon-btn" id="feltBtn" title="切换台呢颜色（经典酒红 / 祖母绿）">🎨</button>
+        <button class="icon-btn" id="peekAiBtn" title="测试用：透视 AI 暗谋">👁</button>
+        <button class="icon-btn" id="soundBtn" title="开关音效">🔊</button>
+        <button class="icon-btn" id="logDrawerBtn" title="打开/收起实时战报">📜</button>
+        <button class="icon-btn" id="rulesBtn" title="规则与 26 卡图鉴">📖</button>
+        <button class="icon-btn" id="restartBtn" title="重开本局">🔄</button>
+        <button class="icon-btn" id="backLobbyBtn" title="返回大厅">🏠</button>
+      </div>
+    </div>
+
+    <div class="side-hud p2-hud">
+      <span class="deck-stat" id="p2DeckHud">手牌 4</span>
+      <div class="mana-pill" id="p2ManaPill"><span class="mana-gem"></span><span id="p2ManaHud">2 / 2</span></div>
+      <div class="ball-rack-mini" id="p2BallsHud"></div>
+      <div class="side-badge p2" id="p2Badge">🤖 AI · 未定</div>
+    </div>
+  </header>
+
+  <!-- CONTEXT STRIP -->
+  <div class="context-strip" id="promptBanner">
+    <div class="prompt-text" id="promptText">移动鼠标瞄准，左键锁线并启动弧形力度条，再点左键/空格出杆（右键取消）。</div>
+    <div class="active-mods-strip" id="activeModsStrip"></div>
+    <div class="banner-actions" id="bannerActions"></div>
+  </div>
+
+  <!-- MAIN TABLE ARENA -->
+  <main class="arena">
+    <aside class="trap-col">
+      <div class="trap-col-title" id="p1TrapTitle">己方暗谋 0/3</div>
+      <div class="trap-slot" id="p1Trap0">空</div>
+      <div class="trap-slot" id="p1Trap1">空</div>
+      <div class="trap-slot" id="p1Trap2">空</div>
+    </aside>
+
+    <div class="table-stage">
+      <canvas id="tableCanvas" width="1040" height="560"></canvas>
+
+      <!-- CENTER DRAMATIC PRESENTATION SPLASH (Card / Secret / Shield / Faction) -->
+      <div class="center-splash" id="centerSplash">
+        <div class="splash-badge"></div>
+        <div class="splash-title"></div>
+        <div class="splash-sub"></div>
+      </div>
+
+      <!-- CLASSIC QQ BILLIARDS BOTTOM-RIGHT CONTROL DOCK -->
+      <div class="qq-dock" id="qqDock">
+        <div class="qq-power-wrap">
+          <canvas id="qqPowerCanvas" width="76" height="106"></canvas>
+          <span class="qq-dock-val" id="qqPowerLabel">点击锁线</span>
+        </div>
+        <div class="qq-spin-wrap" title="点击/拖动设置高杆/低杆/左右塞（出杆后自动归零）">
+          <canvas id="qqSpinCanvas" width="76" height="76"></canvas>
+          <span class="qq-dock-val" id="qqSpinLabel">中杆</span>
+        </div>
+        <div class="qq-elev-wrap" title="拖动设置抬杆扎杆角度 0°~70°（配左右塞打香蕉弧线，出杆后自动归零）">
+          <canvas id="qqElevCanvas" width="66" height="66"></canvas>
+          <div class="qq-elev-foot">
+            <span class="qq-dock-val" id="qqElevLabel">0°</span>
+            <button class="qq-reset-btn" id="qqResetBtn" title="归零加塞与角度">归零</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="trap-col">
+      <div class="trap-col-title" id="p2TrapTitle">对手暗谋 0/3</div>
+      <div class="trap-slot" id="p2Trap0">空</div>
+      <div class="trap-slot" id="p2Trap1">空</div>
+      <div class="trap-slot" id="p2Trap2">空</div>
+    </aside>
+  </main>
+
+  <!-- BOTTOM HEARTHSTONE-STYLE HAND DOCK -->
+  <section class="hand-dock">
+    <div class="hand-meta">
+      <span id="handTitleText">🃏 手牌（悬停查看详情 · 每杆限 1 张母球形态）</span>
+      <span id="roundCountText">第 1 轮 · 场上 16/45 球</span>
+    </div>
+    <div class="hand-cards" id="handCards"></div>
+  </section>
+
+  <!-- SLIDE-OUT BATTLE LOG DRAWER -->
+  <aside class="log-drawer" id="logDrawer">
+    <div class="log-drawer-head">
+      <span>📜 实时战报</span>
+      <button class="icon-btn" id="closeLogBtn">✕</button>
+    </div>
+    <div class="log-list" id="logList"></div>
+  </aside>
+</div>
+
+<!-- LOCAL 1v1 PRIVACY CURTAIN -->
+<div class="modal-backdrop curtain-backdrop" id="privacyCurtain">
+  <div class="modal curtain-box">
+    <div class="curtain-icon">🛡️</div>
+    <h2 id="curtainTitle">轮到 P2 行动</h2>
+    <p>为防止偷看手牌与暗谋，请将屏幕交接给下一位玩家后点击继续。</p>
+    <div class="curtain-meta" id="curtainMeta"></div>
+    <button class="end-turn-btn curtain-btn" id="curtainContinueBtn">✅ 点击继续行动</button>
+  </div>
+</div>
+
+<!-- RULES & 26-CARD GALLERY MODAL -->
+<div class="modal-backdrop" id="rulesModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>🎱 疯癫中八台球 · 核心规则与 26 卡图鉴</h2>
+      <button class="pill-btn danger-btn" id="closeRulesBtn">✕ 关闭</button>
+    </div>
+    <h3>一、 阶段一核心规则速览</h3>
+    <ul class="rules-list">
+      <li><b>开球定花色（Open Table）</b>：开局双方未定花色，开球首杆不锁花色；之后首个合法进袋的彩球正式确定双方阵营（纯色 vs 花色）。</li>
+      <li><b>黑 8「未解封护盾」</b>：己方彩球未清完前黑 8 带有金色护盾，误进袋绝不直接判负，改为弹回桌心并判犯规送对手自由球；清完己球进入绝杀赛点后，合法进黑 8 获胜！</li>
+      <li><b>QQ 桌球操控（无辅助线）</b>：鼠标即 1:1 四点幽灵球，左键锁线启动右下角弧形往复力度条，再点左键/空格出杆，右键取消；支持右下角高/低杆、左右塞吃库及 0°–70° 抬杆扎杆弧线球（每杆自动归零）。</li>
+      <li><b>贪刀过热放宽</b>：前 2 杆完全免费连打！第 3 杆起送对手 +1 临时费，第 4 杆起送 +1 费 +1 牌（封顶 +4 费 / +2 牌）。</li>
+      <li><b>地形耐久制与上限 45 球</b>：高架快车道运送 3 球报废（上限 2 条）、老鼠地洞每洞吞 2 球填平（上限 4 洞）；缩地/传送/胆小黑 8 持续 3 轮。</li>
+    </ul>
+    <h3>二、 26 张重做卡池（每种 2 张共 52 张）</h3>
+    <div class="rules-card-grid" id="rulesCardGrid"></div>
+  </div>
+</div>
+
+<!-- GAME OVER MODAL -->
+<div class="modal-backdrop" id="gameOverModal">
+  <div class="modal gameover-box">
+    <div class="gameover-title" id="gameOverTitle">胜利！</div>
+    <div class="gameover-reason" id="gameOverReason"></div>
+    <div class="gameover-actions">
+      <button class="end-turn-btn" id="gameOverRestartBtn">🔄 再来一局</button>
+      <button class="pill-btn" id="gameOverLobbyBtn">🏠 返回大厅</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>

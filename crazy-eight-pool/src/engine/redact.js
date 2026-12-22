@@ -1,0 +1,118 @@
+// Viewer-specific state redaction (zero private info leak for online & local PvP)
+import { isMaskedBall } from './cards.js';
+
+export function redactStateForViewer(state, viewerSide, opts = {}) {
+  const { revealAiTraps = false, hideAllForCurtain = false } = opts;
+  const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
+
+  const redactSide = (sideKey) => {
+    const s = state.sides[sideKey];
+    const isSelf = !hideAllForCurtain && viewerSide === sideKey;
+    const canSeeTraps =
+      !hideAllForCurtain &&
+      (viewerSide === sideKey || (revealAiTraps && state.mode === 'pve' && sideKey === 'p2'));
+
+    return {
+      faction: s.faction,
+      mana: s.mana,
+      maxMana: s.maxMana,
+      effectiveMaxMana: s.effectiveMaxMana,
+      nextTurnBonusMana: s.nextTurnBonusMana,
+      nextTurnBonusDraw: s.nextTurnBonusDraw,
+      nextTurnCardDiscount: s.nextTurnCardDiscount,
+      turnCardDiscount: s.turnCardDiscount,
+      deckCount: s.deck.length,
+      discardCount: s.discard.length,
+      handCount: s.hand.length,
+      hand: isSelf ? [...s.hand] : null,
+      traps: s.traps.map((t) =>
+        canSeeTraps
+          ? { id: t.id, owner: t.owner, revealed: true }
+          : { id: null, owner: t.owner, revealed: false }
+      ),
+    };
+  };
+
+  const balls = state.balls.map((b) => {
+    const masked = blindActive && isMaskedBall(state, b);
+    if (masked) {
+      // Strictly strip true num/type/faction/color while masked so F12 cannot peek!
+      return {
+        id: b.id,
+        num: 0,
+        isExtra: false,
+        type: 'masked',
+        faction: null,
+        style: 'masked',
+        color: '#1e1b4b',
+        x: b.x,
+        y: b.y,
+        vx: b.vx,
+        vy: b.vy,
+        r: b.r,
+        pocketed: b.pocketed,
+        masked: true,
+        overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
+      };
+    }
+    return {
+      id: b.id,
+      num: b.num,
+      isExtra: b.isExtra,
+      type: b.type,
+      faction: b.faction,
+      style: b.style,
+      color: b.color,
+      x: b.x,
+      y: b.y,
+      vx: b.vx,
+      vy: b.vy,
+      r: b.r,
+      pocketed: b.pocketed,
+      masked: false,
+      overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
+      spinSide: b.spinSide || 0,
+    };
+  });
+
+  return {
+    mode: state.mode,
+    turn: state.turn,
+    roundNumber: state.roundNumber,
+    totalTurns: state.totalTurns,
+    totalShots: state.totalShots,
+    phase: state.phase,
+    simMode: state.simMode,
+    shotsRemaining: state.shotsRemaining,
+    shotsTakenThisTurn: state.shotsTakenThisTurn,
+    washHandsUnlockedEndTurn: state.washHandsUnlockedEndTurn,
+    pendingFreeBallForOpponent: state.pendingFreeBallForOpponent,
+    ballInHand: state.ballInHand,
+    placedCueThisTurn: state.placedCueThisTurn,
+    winner: state.winner,
+    winReason: state.winReason,
+    playerNames: { ...state.playerNames },
+
+    activeCueCard: state.activeCueCard,
+    blackHolePartyTurn: state.blackHolePartyTurn,
+    loanSharkDebts: state.loanSharkDebts.map(d => ({ cleared: d.cleared })),
+    callPocketBet: state.callPocketBet ? { ...state.callPocketBet } : null,
+    snowball: state.snowball ? { ...state.snowball } : null,
+
+    shrink: state.shrink ? { ...state.shrink } : null,
+    moleHoles: state.moleHoles.map(h => ({ ...h })),
+    overpasses: state.overpasses.map(o => ({ ...o })),
+    portals: state.portals.map(p => ({ ...p })),
+    timidEight: state.timidEight ? { ...state.timidEight } : null,
+    bloatDebuff: state.bloatDebuff ? { ...state.bloatDebuff } : null,
+    blindBox: state.blindBox ? { turnsLeft: state.blindBox.turnsLeft } : null,
+    tableModifiers: (state.tableModifiers || []).map(m => ({ ...m })),
+
+    balls,
+    sides: {
+      p1: redactSide('p1'),
+      p2: redactSide('p2'),
+    },
+    logs: state.logs.slice(0, 60),
+  };
+}

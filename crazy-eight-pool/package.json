@@ -1,0 +1,23 @@
+{
+  "name": "crazy-eight-pool",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "疯癫中八台球 - 技能卡牌 × QQ桌球手感 × 单点权威好友联机",
+  "scripts": {
+    "dev": "vite",
+    "dev:client": "vite",
+    "dev:server": "node src/server/index.js",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node src/server/index.js",
+    "test": "node --test tests/engine.test.js",
+    "sim:balance": "node tools/balance-sim.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}
