@@ -14,6 +14,7 @@ import {
   getPocketCaptureRadius,
   getRemainingOwnBalls,
   isBloatedBall,
+  isBothMatchPoint,
   isOpenTable,
   sideLabel,
 } from './cards.js';
@@ -472,6 +473,18 @@ export function peelAllBlindBoxes(state, events) {
   state.blindBox = null;
   emit(events, { type: 'banner', text: '🎁 盲盒赌局结束！所有神秘黑壳剥落！', color: '#c084fc', priority: 'normal' });
   addLog(state, events, 'sys', '🎁 【盲盒赌局】到期，所有球体外壳剥落，保留当前新坐标！');
+}
+
+export function checkTimidEightAutoClear(state, events) {
+  if (state.timidEight && isBothMatchPoint(state)) {
+    state.timidEight = null;
+    emit(events, {
+      type: 'banner',
+      text: '😤 双方同入黑 8 赛点！黑 8 退无可退，【胆小黑 8】立即解除！',
+      color: '#fde047',
+    });
+    addLog(state, events, 'sys', '😤 双方均已清完彩球同处黑 8 赛点，【胆小黑 8】自动解除，黑 8 恢复镇定！');
+  }
 }
 
 export function checkTrapSwapAutoDestroy(state, events) {

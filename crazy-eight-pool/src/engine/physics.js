@@ -17,6 +17,7 @@ import {
 } from './cards.js';
 import {
   addLog,
+  checkTimidEightAutoClear,
   checkTrapSwapAutoDestroy,
   clampBallSpeed,
   cleanupOrphanedLinks,
@@ -331,6 +332,7 @@ export function processPocketEntry(state, events, ball, pocket) {
   }
 
   checkTrapSwapAutoDestroy(state, events);
+  checkTimidEightAutoClear(state, events);
 }
 
 // =========================================================================

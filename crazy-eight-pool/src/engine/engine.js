@@ -17,6 +17,7 @@ import {
   getPlayBounds,
   getRemainingOwnBalls,
   getStandardPockets,
+  isBothMatchPoint,
   isMatchPoint,
   isOpenTable,
   sideLabel,
@@ -24,6 +25,7 @@ import {
 import {
   addLog,
   checkCardPlaySecrets,
+  checkTimidEightAutoClear,
   checkTrapSwapAutoDestroy,
   clampBallSpeed,
   clearCueSpin,
@@ -385,6 +387,7 @@ export function getCardPlayBlockReason(state, side, cardId) {
   if (cardId === 'timid_eight') {
     const e8 = getEightBall(state);
     if (!e8 || e8.pocketed) return '黑8不在台面';
+    if (isBothMatchPoint(state)) return '双方均在黑8赛点';
   }
   if (cardId === 'call_pocket') {
     if (state.shotsRemaining <= 0) return '需有剩余出杆权';
@@ -730,10 +733,10 @@ export function executeCard(state, events, side, handIndex, payload = {}) {
     }
 
     case 'timid_eight': {
-      state.timidEight = { owner: side, roundsLeft: CONST.TERRAIN_ROUNDS };
+      state.timidEight = { owner: side, roundsLeft: CONST.TIMID_EIGHT_ROUNDS };
       const e8 = getEightBall(state);
       if (e8 && !e8.pocketed) emit(events, { type: 'vfx_ring', x: e8.x, y: e8.y, maxR: 56, color: '#fde047' });
-      addLog(state, events, side, `${who}发动【胆小黑 8】（持续 ${CONST.TERRAIN_ROUNDS} 轮）：黑 8 见球就逃且主动避袋！`);
+      addLog(state, events, side, `${who}发动【胆小黑 8】（持续 ${CONST.TIMID_EIGHT_ROUNDS} 轮，双赛点自动解除）：黑 8 见球就逃且主动避袋！`);
       break;
     }
 
@@ -770,6 +773,7 @@ export function executeCard(state, events, side, handIndex, payload = {}) {
 
       addLog(state, events, side, `${who}发射【歼星激光】：收割 ${harvestBalls.length} 颗己球，炸飞 ${knockEnemyBalls.length} 颗敌球！`);
       checkTrapSwapAutoDestroy(state, events);
+      checkTimidEightAutoClear(state, events);
       if (knockedAny) {
         startSpecialSim(state, events, 'laser_knockback');
       }

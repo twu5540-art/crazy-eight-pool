@@ -66,6 +66,7 @@ export const CONST = {
   MOLE_HOLE_MAX_USES: 2,
   MAX_MOLE_HOLES: 4,
   TERRAIN_ROUNDS: 3,
+  TIMID_EIGHT_ROUNDS: 2,
 
   // Safe eject anti-snipe guard (prevents portal/weld from sniping opposite pocket)
   SAFE_EJECT_GUARD_RAD: (16 * Math.PI) / 180,

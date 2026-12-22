@@ -209,8 +209,8 @@ function pickCardCommand(state, side, isPostShot) {
       }
     } else if (cid === 'airdrop_balls') {
       options.push({ idx: i, prio: oppCloseToWin ? 97 : 78, payload: {} });
-    } else if (cid === 'timid_eight' && !state.timidEight) {
-      options.push({ idx: i, prio: oppCloseToWin ? 95 : 68, payload: {} });
+    } else if (cid === 'timid_eight' && !state.timidEight && (open || aiBalls.length > 0)) {
+      options.push({ idx: i, prio: oppCloseToWin ? 95 : 64, payload: {} });
     } else if (cid === 'bloat_enemy') {
       options.push({ idx: i, prio: oppCloseToWin ? 94 : 80, payload: {} });
     } else if (cid === 'wash_hands' && !blindActive && aiBalls.length >= 3 && oppBalls.length >= 3 && (!bestShot || bestShot.score < 55)) {

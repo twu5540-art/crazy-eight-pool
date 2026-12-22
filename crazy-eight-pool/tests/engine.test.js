@@ -5,6 +5,7 @@ import { getAllPockets, getCueBall, getEightBall, getGoldBall, getPlayBounds, ge
 import { computeSafeEjectVector } from '../src/engine/helpers.js';
 import { applyCommand, createGame, getCardPlayBlockReason, runSimulationToRest, stepSimulationTick } from '../src/engine/engine.js';
 import { redactStateForViewer } from '../src/engine/redact.js';
+import { createBall3DTracker } from '../src/client/render/ball-3d.js';
 
 function clearTableExcept(state, keepIds) {
   const keep = new Set(keepIds);
@@ -382,4 +383,67 @@ test('10. Mole Hole durability collapses after 2 balls & cleans up orphaned Over
   sinkIntoHole(2);
   assert.equal(state.moleHoles.length, 0, 'Mole hole must collapse after 2 balls');
   assert.equal(state.overpasses.length, 0, 'Overpass pointing to collapsed mole hole must be cleaned up automatically');
+});
+
+test('11. Timid Black 8 lasts 2 rounds, auto-clears on Double Match Point, and is blocked when both sides are on Black 8', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 505 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['timid_eight', 'timid_eight'];
+  state.totalShots = 2;
+  // P2 already cleared all stripes; P1 has only Ball 1 left
+  clearTableExcept(state, [0, 1, 8]);
+
+  // Single-sided match point: casting timid_eight succeeds and lasts 2 rounds
+  const res1 = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
+  assert.equal(res1.ok, true);
+  assert.equal(state.timidEight.roundsLeft, CONST.TIMID_EIGHT_ROUNDS);
+  assert.equal(CONST.TIMID_EIGHT_ROUNDS, 2);
+
+  // P1 sinks their last colored ball (Ball 1) -> BOTH sides now on Black 8 Match Point!
+  const cue = getCueBall(state);
+  const b1 = state.balls.find(b => b.id === 1);
+  const p2Pocket = getStandardPockets(state)[2];
+  b1.x = p2Pocket.x - 36; b1.y = p2Pocket.y + 36;
+  cue.x = b1.x - 52; cue.y = b1.y + 52;
+  applyCommand(state, { type: 'shoot', side: 'p1', angle: Math.atan2(b1.y - cue.y, b1.x - cue.x), power: 0.52 });
+  const sim = runSimulationToRest(state);
+
+  assert.equal(b1.pocketed, true);
+  assert.equal(state.timidEight, null, 'Timid Black 8 must auto-clear the moment both players enter Black 8 Match Point');
+  assert.ok(sim.events.some(e => e.type === 'banner' && e.text.includes('胆小黑 8')));
+
+  // Casting a second timid_eight while both players are on Black 8 must be blocked!
+  assert.equal(getCardPlayBlockReason(state, 'p1', 'timid_eight'), '双方均在黑8赛点');
+  const res2 = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
+  assert.equal(res2.ok, false);
+});
+
+test('12. Ball3DTracker handles dynamically spawned Gold Ball rendered during Hit-Stop before update()', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 606 });
+  readyAiming(state);
+  state.sides.p1.mana = 6;
+  state.sides.p1.hand = ['gold_ball'];
+
+  const tracker = createBall3DTracker();
+  tracker.update(state, 1 / 60); // Initial rack tracked
+
+  // Spawn Golden Ball while simulation/update is frozen during card splash
+  const res = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { x: 520, y: 280 } });
+  assert.equal(res.ok, true);
+  const gb = getGoldBall(state);
+  assert.ok(gb);
+
+  // Simulate frame rendered during freezeSim (calls getQuat BEFORE tracker.update ever saw gb.id!)
+  const q = tracker.getQuat(gb);
+  assert.equal(q.length, 4);
+
+  // Simulate unfreeze: tracker.update() runs on stationary newly-spawned gold ball -> MUST NOT throw!
+  assert.doesNotThrow(() => {
+    tracker.update(state, 1 / 60);
+    gb.x += 5;
+    tracker.update(state, 1 / 60);
+  });
 });

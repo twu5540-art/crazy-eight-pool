@@ -142,8 +142,8 @@ export function createBall3DTracker() {
       if (!state || !state.balls) return;
       const dtTicks = dtSec * 60;
       for (const b of state.balls) {
-        if (!quats.has(b.id)) {
-          quats.set(b.id, makeInitialQuat(b));
+        if (!quats.has(b.id) || !prevPos.has(b.id)) {
+          if (!quats.has(b.id)) quats.set(b.id, makeInitialQuat(b));
           prevPos.set(b.id, { x: b.x, y: b.y });
           continue;
         }
@@ -160,12 +160,14 @@ export function createBall3DTracker() {
         } else {
           // Fallback displacement rolling (for overpass / interpolated frames)
           const prev = prevPos.get(b.id);
-          const dx = b.x - prev.x;
-          const dy = b.y - prev.y;
-          const d = Math.hypot(dx, dy);
-          if (d > 0.01 && d < 90) {
-            const R = b.r || 12.5;
-            q = quatStepOmega(q, dy / R, dx / R, 0, 1);
+          if (prev) {
+            const dx = b.x - prev.x;
+            const dy = b.y - prev.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 0.01 && d < 90) {
+              const R = b.r || 12.5;
+              q = quatStepOmega(q, dy / R, dx / R, 0, 1);
+            }
           }
         }
         quats.set(b.id, q);
@@ -174,6 +176,9 @@ export function createBall3DTracker() {
     },
 
     getQuat(ball) {
+      if (!prevPos.has(ball.id)) {
+        prevPos.set(ball.id, { x: ball.x, y: ball.y });
+      }
       if (!quats.has(ball.id)) {
         const q = makeInitialQuat(ball);
         quats.set(ball.id, q);

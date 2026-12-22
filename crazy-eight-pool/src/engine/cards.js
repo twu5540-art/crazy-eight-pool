@@ -88,8 +88,8 @@ export const CARD_DEFS = [
   {
     id: 'timid_eight', name: '胆小黑 8', cost: 3, category: 'troll', catLabel: '搞心态',
     target: 'none', icon: '😱', requiresFaction: false,
-    shortDesc: '3轮：黑8见球就逃 · 主动避袋',
-    fullDesc: '持续3轮：黑8受惊，有球靠近时自动加速逃离并智能避开所有球袋与地洞，绝不自杀进洞！',
+    shortDesc: '2轮：黑8见球就逃避袋（双赛点失效）',
+    fullDesc: '持续2轮：黑8受惊，有球靠近时自动加速逃离并智能避开所有球袋与地洞；当双方均清完彩球同入黑8赛点时，自动解除且不可打出。',
   },
   {
     id: 'bloat_enemy', name: '暴食膨胀', cost: 3, category: 'troll', catLabel: '搞心态',
@@ -288,6 +288,10 @@ export function getRemainingOwnBalls(state, side) {
 export function isMatchPoint(state, side) {
   if (!state || isOpenTable(state)) return false;
   return getRemainingOwnBalls(state, side).length === 0;
+}
+
+export function isBothMatchPoint(state) {
+  return isMatchPoint(state, 'p1') && isMatchPoint(state, 'p2');
 }
 
 export function getActiveBallCount(state) {

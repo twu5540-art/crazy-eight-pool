@@ -9,7 +9,8 @@
 - 在开展台球项目任何设计、改卡、修 Bug、联机或新阶段开发前，**必须先读取**：
   - `crazy-eight-pool/docs/DESIGN.md`（产品与玩法设计蓝图）
   - `crazy-eight-pool/docs/PLAN.md`（技术架构与里程碑计划）
-- 每次核心规则变更、卡牌增删改或里程碑推进完成后，同步更新 `docs/DESIGN.md` 与 `docs/PLAN.md`，保持文档与代码一致。
+  - `crazy-eight-pool/docs/CHANGELOG.md`（历次机制调整与 Bug 修复记录）
+- 每次核心规则变更、卡牌增删改、重要 Bug 修复或里程碑推进完成后，**必须同步更新** `docs/CHANGELOG.md`（并同步刷新 `docs/DESIGN.md` 与 `docs/PLAN.md`），保持文档与代码一致。
 - 保留 `rigged_billiards_v2/` 作为历史原型只读参考，勿破坏其中代码。
 
 ## 3. 本机环境与工程红线
