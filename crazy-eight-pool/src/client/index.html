@@ -26,11 +26,11 @@
           <span class="tile-title">本地双人 1v1</span>
           <span class="tile-desc">同屏热座 · 换手隐私遮罩保护手牌暗谋</span>
         </button>
-        <button class="mode-tile disabled-tile" id="lobbyOnlineBtn" title="将于里程碑 M2 正式开放">
-          <span class="tile-badge">M2 开放</span>
+        <button class="mode-tile online-tile" id="lobbyOnlineBtn">
+          <span class="tile-badge online-badge">1v1 联机</span>
           <span class="tile-icon">🌐</span>
           <span class="tile-title">好友线上开房</span>
-          <span class="tile-desc">6 位房间号 · 单点权威防透视 · 实时观瞄</span>
+          <span class="tile-desc">6 位房间号 · 单点权威防透视 · 实时观瞄 & 重连</span>
         </button>
         <button class="mode-tile" id="lobbyGalleryBtn">
           <span class="tile-icon">📖</span>
@@ -56,6 +56,7 @@
       <div class="faction-plate p1" id="p1Badge">
         <span class="faction-who">玩家</span>
         <span class="faction-tag" id="p1FactionTag">○ 未定花色</span>
+        <div class="emote-bubble p1" id="p1EmoteBubble"></div>
       </div>
       <div class="ball-rack-mini" id="p1BallsHud"></div>
       <span class="deck-stat" id="p1DeckHud">牌库 47</span>
@@ -67,6 +68,11 @@
       <span class="revenge-pill" id="revengeBadge">复仇 +0费/+0牌</span>
       <button class="end-turn-btn" id="endTurnBtn" disabled>⏭ 结束回合</button>
       <div class="mini-tools">
+        <span class="room-code-chip" id="roomCodeChip" style="display:none;" title="点击复制房间邀请链接">🏠 ------</span>
+        <div class="emote-wrap" id="emoteWrap" style="display:none;">
+          <button class="icon-btn" id="emoteToggleBtn" title="发送快捷互动表情">💬</button>
+          <div class="emote-popover" id="emotePopover"></div>
+        </div>
         <button class="icon-btn" id="feltBtn" title="切换台呢颜色（经典酒红 / 祖母绿）">🎨</button>
         <button class="icon-btn" id="peekAiBtn" title="测试用：透视 AI 暗谋">👁</button>
         <button class="icon-btn" id="soundBtn" title="开关音效">🔊</button>
@@ -83,6 +89,7 @@
       <div class="faction-plate p2" id="p2Badge">
         <span class="faction-who">AI</span>
         <span class="faction-tag" id="p2FactionTag">○ 未定花色</span>
+        <div class="emote-bubble p2" id="p2EmoteBubble"></div>
       </div>
       <div class="mana-crystal-box" id="p2ManaPill" title="对手法力水晶">
         <span class="mana-gem-lg">💎</span>
@@ -200,11 +207,81 @@
   </div>
 </div>
 
+<!-- ONLINE ROOM CREATE / JOIN / WAITING MODAL -->
+<div class="modal-backdrop" id="onlineModal">
+  <div class="modal online-box">
+    <div class="modal-head">
+      <h2>🌐 好友线上开房 · 1v1 权威联机</h2>
+      <button class="pill-btn danger-btn" id="closeOnlineBtn">✕ 返回</button>
+    </div>
+
+    <div class="online-status-bar" id="onlineStatusBar">准备连接服务器…</div>
+
+    <!-- ENTRY VIEW -->
+    <div id="onlineEntryView">
+      <div class="online-field">
+        <label for="onlineNickInput">你的昵称</label>
+        <input id="onlineNickInput" class="online-input" type="text" maxlength="12" placeholder="输入昵称（最多12字）" />
+      </div>
+
+      <div class="online-split">
+        <div class="online-panel">
+          <h3>🏠 创建新房间</h3>
+          <p class="online-hint">生成 6 位房间码与一键邀请链接，发给好友点击即入房。</p>
+          <button class="end-turn-btn online-primary-btn" id="createRoomBtn">✨ 立即创建房间</button>
+        </div>
+
+        <div class="online-panel">
+          <h3>🚀 加入好友房间</h3>
+          <p class="online-hint">输入 6 位房间码，或直接粘贴好友发来的邀请链接。</p>
+          <div class="join-row">
+            <input id="joinCodeInput" class="online-input code-input" type="text" maxlength="64" placeholder="6位房间码或链接" />
+            <button class="end-turn-btn" id="joinRoomBtn">加入</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WAITING ROOM VIEW -->
+    <div id="onlineWaitingView" style="display:none;">
+      <div class="room-code-hero">
+        <div class="room-code-label">房间号（发给好友即可加入）</div>
+        <div class="room-code-big" id="waitingRoomCode">------</div>
+        <div class="room-share-actions">
+          <button class="pill-btn" id="copyInviteBtn">📋 复制邀请链接</button>
+          <button class="pill-btn" id="copyCodeBtn">🔢 仅复制房间码</button>
+        </div>
+      </div>
+
+      <div class="waiting-seats">
+        <div class="seat-card" id="seatCardP1">
+          <div class="seat-role">P1 · 先手房主</div>
+          <div class="seat-name" id="seatNameP1">等待加入…</div>
+          <div class="seat-status" id="seatStatusP1">空位</div>
+        </div>
+        <div class="seat-vs">VS</div>
+        <div class="seat-card" id="seatCardP2">
+          <div class="seat-role">P2 · 挑战者</div>
+          <div class="seat-name" id="seatNameP2">等待好友加入…</div>
+          <div class="seat-status" id="seatStatusP2">空位</div>
+        </div>
+      </div>
+
+      <div class="waiting-actions">
+        <button class="end-turn-btn online-primary-btn" id="readyToggleBtn">✅ 点击准备</button>
+        <button class="pill-btn danger-btn" id="leaveRoomBtn">🚪 离开房间</button>
+      </div>
+      <p class="online-hint center-hint">双方均点击「准备」后将立即自动开局 · 刷新页面可自动断点重连</p>
+    </div>
+  </div>
+</div>
+
 <!-- GAME OVER MODAL -->
 <div class="modal-backdrop" id="gameOverModal">
   <div class="modal gameover-box">
     <div class="gameover-title" id="gameOverTitle">胜利！</div>
     <div class="gameover-reason" id="gameOverReason"></div>
+    <div class="gameover-rematch-hint" id="gameOverRematchHint" style="display:none;"></div>
     <div class="gameover-actions">
       <button class="end-turn-btn" id="gameOverRestartBtn">🔄 再来一局</button>
       <button class="pill-btn" id="gameOverLobbyBtn">🏠 返回大厅</button>

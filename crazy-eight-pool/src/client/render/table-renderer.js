@@ -703,7 +703,7 @@ export function createTableRenderer(canvas) {
       }
     },
 
-    render(state, { qqState, targeting, isHumanTurn, aiAimPreview }) {
+    render(state, { qqState, targeting, isHumanTurn, remoteAimPreview, aiAimPreview }) {
       if (!state) return;
       const theme = FELT_THEMES[feltTheme];
       ctx.save();
@@ -924,11 +924,20 @@ export function createTableRenderer(canvas) {
         }
       }
 
-      // 11. AI Telegraph Aim Preview
-      if (aiAimPreview && !isHumanTurn && state.phase === 'aiming') {
+      // 11. Remote Opponent / AI Live Aim Preview
+      const peerAim = remoteAimPreview || aiAimPreview;
+      if (peerAim && !isHumanTurn && state.phase === 'aiming') {
         const cue = getCueBall(state);
         if (cue && !cue.pocketed) {
-          drawQQAimOverlay(state, cue, aiAimPreview.angle, aiAimPreview.power, true, 220, false);
+          drawQQAimOverlay(
+            state,
+            cue,
+            peerAim.angle,
+            peerAim.power ?? 0.08,
+            peerAim.locked ?? true,
+            peerAim.ghostDist || 220,
+            false
+          );
         }
       }
 

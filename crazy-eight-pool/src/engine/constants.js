@@ -122,3 +122,23 @@ export const EMOTES = [
   { id: 'greedy', label: '🔥 别贪刀了！' },
   { id: 'gg', label: '🤝 承让了' },
 ];
+
+export const HITSTOP_DURATIONS = {
+  card_played: 1.25,
+  secret_triggered: 1.45,
+  eight_shield_bounce: 1.40,
+  gold_ball_pocketed: 1.35,
+};
+
+export function computeHitstopSeconds(events, simActive = true) {
+  if (!events || events.length === 0) return 0;
+  let total = 0;
+  for (const ev of events) {
+    if (ev.type === 'card_played') {
+      if (simActive) total += HITSTOP_DURATIONS.card_played;
+    } else if (HITSTOP_DURATIONS[ev.type]) {
+      total += HITSTOP_DURATIONS[ev.type];
+    }
+  }
+  return total;
+}

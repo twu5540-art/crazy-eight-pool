@@ -157,20 +157,21 @@ flowchart TD
 
 ---
 
-### 2. Milestone 2（M2）— Node.js + WebSocket 单点权威好友开房联机
+### 2. Milestone 2（M2）— Node.js + WebSocket 单点权威好友开房联机（已完成）
 
 #### [NEW] `crazy-eight-pool/src/server/`
-- `index.js`：单一 HTTP + WebSocket（`ws`）服务入口，开发态配合 Vite 代理，生产态直接托管 `dist/` 静态资源并处理 `/ws` 连接与 `/health` 探活。
+- `protocol.js`：前后端共享协议辅助（房间码校验与链接提取、昵称清理、25Hz 含 3D 自旋角速度 `[id, x10, y10, wx100, wy100, wz100, flags]` 紧凑帧编解码）。
+- `index.js`：单一 HTTP + WebSocket（`ws`）服务入口，开发态配合 Vite 代理（`127.0.0.1:3000`），生产态直接托管 `dist/` 静态资源并处理 `/ws` 连接、25s 心跳保活与 `/health` 探活。
 - `room-manager.js`：
   - 生成易读 6 位房间码（剔除 `0/O/1/I` 等易混字符）与一键邀请 URL（`?room=XXXXXX`）；
-  - 玩家昵称、准备状态、房主一键「再来一局（Rematch）」、断线重连 Token（30 秒~5 分钟保活重连不丢局）；
-  - 服务端 60Hz 权威物理步进 + 25Hz 紧凑坐标帧广播 + 即时语义事件广播；
-  - 节流转发对手实时瞄准状态（`12Hz` 球杆角度与蓄力进度，让好友看到你犹豫瞄准的过程）与快捷互动表情气泡。
-- `crazy-eight-pool/src/client/net/ws-transport.js`：WebSocket 客户端适配层，含 50ms 球体位置插值缓冲、自动重连与大厅房间 UI 联动。
+  - 玩家昵称、准备状态自动开局、双方同意「再来一局（Rematch，交替开球先手）」、断线重连 Token（120 秒保活重连不丢局 + 30 秒解锁在线方手动判胜，绝不 AI 代打）；
+  - 服务端 60Hz 懒启动权威物理步进 + **服务端驱动的双端 Hit-Stop 时停同步** + 25Hz 紧凑坐标/自旋帧广播 + 逐座脱敏状态与即时语义事件广播；
+  - 节流转发对手实时瞄准状态（`12Hz` 球杆角度、幽灵球距离与蓄力进度）与 5 种快捷互动表情气泡。
+- `crazy-eight-pool/src/client/net/ws-transport.js`：WebSocket 客户端适配层，含 50ms 球体位置与 3D 角速度插值缓冲（传送 `>90px` 自动 Snap）、`sessionStorage` 防双开串号自动重连与大厅房间 UI 联动。
 - `crazy-eight-pool/deploy/`：
   - `render.yaml`（Render 一键免费部署配置）；
   - `Dockerfile` & `fly.toml`（Fly.io / VPS 通用部署配置）；
-  - `scripts/tunnel-help.md`（本机一键启服 + `cloudflared` 零成本临时公网链接操作指南）。
+  - `ONLINE_GUIDE.md`（本机一键启服 + `cloudflared` 零成本临时公网链接操作指南）。
 
 ---
 

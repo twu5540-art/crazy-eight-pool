@@ -285,9 +285,16 @@ export function getRemainingOwnBalls(state, side) {
   return state.balls.filter(b => !b.pocketed && b.type === 'object' && b.faction === fac);
 }
 
+export function getRemainingOwnCount(state, side) {
+  if (!state) return 0;
+  const s = state.sides && state.sides[side];
+  if (s && typeof s.remainingOwnCount === 'number') return s.remainingOwnCount;
+  return getRemainingOwnBalls(state, side).length;
+}
+
 export function isMatchPoint(state, side) {
   if (!state || isOpenTable(state)) return false;
-  return getRemainingOwnBalls(state, side).length === 0;
+  return getRemainingOwnCount(state, side) === 0;
 }
 
 export function isBothMatchPoint(state) {

@@ -1,0 +1,19 @@
+# Render Free Web Service Blueprint for 《疯癫中八台球》
+# 使用说明：将 crazy-eight-pool 仓库推送到 GitHub 后，在 Render 选择 "New -> Blueprint" 导入即可。
+# 若仓库根目录是上级目录（如 games/），请保留 rootDir: crazy-eight-pool；
+# 若单独以 crazy-eight-pool 作为仓库根，请删除 rootDir 字段。
+
+services:
+  - type: web
+    name: crazy-eight-pool
+    runtime: node
+    plan: free
+    rootDir: crazy-eight-pool
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0

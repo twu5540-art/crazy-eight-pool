@@ -12,6 +12,8 @@
     "preview": "vite preview",
     "start": "node src/server/index.js",
     "test": "node --test tests/engine.test.js",
+    "test:server": "node --test tests/server.test.js",
+    "test:all": "node --test tests/engine.test.js tests/server.test.js",
     "sim:balance": "node tools/balance-sim.js"
   },
   "dependencies": {

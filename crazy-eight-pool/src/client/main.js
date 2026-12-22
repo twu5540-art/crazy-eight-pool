@@ -1,5 +1,6 @@
-// Client Entry Point — Wires Lobby, Parlor Renderer, QQ Controls, Hit-Stop PresentationQueue & LocalTransport
-import { CONST } from '../engine/constants.js';
+// Client Entry Point — Wires Lobby, Parlor Renderer, QQ Controls, Hit-Stop PresentationQueue,
+// LocalTransport (PvE / Local PvP) & WsTransport (M2 Authoritative Online 1v1)
+import { CONST, EMOTES, HITSTOP_DURATIONS } from '../engine/constants.js';
 import {
   CARD_DEFS,
   CARD_MAP,
@@ -11,17 +12,21 @@ import {
   getOpponent,
   getPlayBounds,
   getPocketCaptureRadius,
-  getRemainingOwnBalls,
+  getRemainingOwnCount,
   isOpenTable,
   sideLabel,
 } from '../engine/cards.js';
 import { canEndTurnNow, getCardPlayBlockReason } from '../engine/engine.js';
 import { isLegalCircleSpot } from '../engine/helpers.js';
+import { normalizeRoomCode } from '../server/protocol.js';
 import { createSfx } from './audio/sfx.js';
 import { createPresentationQueue } from './fx/presentation-queue.js';
 import { createTableRenderer } from './render/table-renderer.js';
 import { createQQControls } from './input/qq-controls.js';
 import { createLocalTransport } from './net/local-transport.js';
+import { createWsTransport, loadSavedOnlineSession } from './net/ws-transport.js';
+
+const NICK_STORAGE_KEY = 'crazy_eight_pool_nick_v1';
 
 const canvas = document.getElementById('tableCanvas');
 const sfx = createSfx();
@@ -32,37 +37,183 @@ const presentationQueue = createPresentationQueue(
 const renderer = createTableRenderer(canvas);
 
 let latestView = null;
-let latestRaw = null;
-let currentMode = 'pve';
+let currentMode = 'pve'; // 'pve' | 'pvp' | 'online'
 let peekAiTraps = false;
 let targeting = null;
-let aiAimPreview = null;
+let remoteAimPreview = null;
+let onlineRoomInfo = null;
+let onlineSession = null;
+const emoteTimers = { p1: null, p2: null };
 
 function openModal(id) { document.getElementById(id).classList.add('open'); }
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
-const transport = createLocalTransport({
+function setOnlineStatus(text, kind = '') {
+  const bar = document.getElementById('onlineStatusBar');
+  if (!bar) return;
+  bar.textContent = text;
+  bar.className = `online-status-bar ${kind}`;
+}
+
+function updateUrlRoomParam(roomCode) {
+  try {
+    const url = new URL(window.location.href);
+    if (roomCode) {
+      url.searchParams.set('room', roomCode);
+    } else {
+      url.searchParams.delete('room');
+    }
+    window.history.replaceState({}, '', url.toString());
+  } catch {
+    // Ignore history API restrictions
+  }
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  document.body.removeChild(ta);
+  return ok;
+}
+
+function showEmoteBubble(side, label) {
+  const el = document.getElementById(side === 'p2' ? 'p2EmoteBubble' : 'p1EmoteBubble');
+  if (!el) return;
+  el.textContent = label;
+  el.classList.add('visible');
+  if (emoteTimers[side]) clearTimeout(emoteTimers[side]);
+  emoteTimers[side] = setTimeout(() => {
+    el.classList.remove('visible');
+  }, 2800);
+}
+
+const localTransport = createLocalTransport({
   presentationQueue,
-  onState(view, raw) {
+  onState(view) {
+    if (currentMode === 'online') return;
     latestView = view;
-    latestRaw = raw;
     updateUI();
   },
   onAiAimPreview(preview) {
-    aiAimPreview = preview;
+    if (currentMode === 'online') return;
+    remoteAimPreview = preview;
   },
   onPrivacyCurtain(raw, ev) {
     const s = raw.sides[ev.side];
     const fac = factionLabel(s.faction);
     document.getElementById('curtainTitle').textContent = `轮到 ${sideLabel(raw, ev.side)}（${fac}）行动`;
     document.getElementById('curtainMeta').textContent =
-      `费用：${s.mana} / ${s.effectiveMaxMana} ${ev.noteStr || ''} ｜ 手牌：${s.hand.length} 张 ｜ 剩余彩球：${getRemainingOwnBalls(raw, ev.side).length} 颗`;
+      `费用：${s.mana} / ${s.effectiveMaxMana} ${ev.noteStr || ''} ｜ 手牌：${s.hand.length} 张 ｜ 剩余彩球：${getRemainingOwnCount(raw, ev.side)} 颗`;
     openModal('privacyCurtain');
   },
   onEvents(events) {
+    if (currentMode === 'online') return;
     processEventBatch(events);
   },
 });
+
+const wsTransport = createWsTransport({
+  presentationQueue,
+  onState(view) {
+    if (currentMode !== 'online') return;
+    latestView = view;
+    if (view && onlineRoomInfo && onlineRoomInfo.status === 'playing') {
+      closeModal('onlineModal');
+      document.getElementById('lobbyOverlay').classList.add('hidden');
+    }
+    updateUI();
+  },
+  onEvents(events) {
+    if (currentMode !== 'online') return;
+    processEventBatch(events);
+  },
+  onRemoteAimPreview(preview) {
+    if (currentMode !== 'online') return;
+    remoteAimPreview = preview;
+  },
+  onRoomUpdate(room, session, meta = {}) {
+    onlineRoomInfo = room;
+    onlineSession = session;
+    renderOnlineModal();
+    if (session && session.roomCode) {
+      updateUrlRoomParam(session.roomCode);
+    } else if (meta.left || meta.reconnectFailed) {
+      updateUrlRoomParam(null);
+    }
+    if (meta.reconnected && room && room.status === 'playing') {
+      closeModal('onlineModal');
+      document.getElementById('lobbyOverlay').classList.add('hidden');
+      presentationQueue.enqueue({
+        badge: '🌐 重连成功',
+        title: `已恢复房间 ${room.code} 对局！`,
+        color: '#34d399',
+        duration: 1.2,
+      });
+    }
+    if (currentMode === 'online') {
+      updateUI();
+      updateGameOverModalForOnline();
+    }
+  },
+  onMatchStarted(room, session, msg) {
+    currentMode = 'online';
+    activeTransport = wsTransport;
+    onlineRoomInfo = room;
+    onlineSession = session;
+    targeting = null;
+    remoteAimPreview = null;
+    qqControls.unlockAim();
+    qqControls.resetSpinAndElev();
+    renderer.clearVFX();
+    closeModal('onlineModal');
+    closeModal('gameOverModal');
+    closeModal('privacyCurtain');
+    document.getElementById('lobbyOverlay').classList.add('hidden');
+    const starterName = room?.players?.[msg.startingSide]?.nickname || (msg.startingSide === 'p1' ? 'P1' : 'P2');
+    presentationQueue.enqueue({
+      badge: `第 ${msg.matchIndex || 1} 局开始`,
+      title: `🎱 ${starterName} 先手开球！`,
+      subtitle: '双方手牌与暗谋严格保密',
+      color: '#38bdf8',
+      kind: 'gold',
+      duration: 1.2,
+    });
+  },
+  onEmote(msg) {
+    if (currentMode !== 'online') return;
+    sfx.ensure();
+    sfx.playCard();
+    showEmoteBubble(msg.side, msg.label);
+  },
+  onConnectionStatus(status, detail) {
+    if (status === 'connected') setOnlineStatus(`🟢 ${detail}`, 'ok');
+    else if (status === 'error') setOnlineStatus(`🔴 ${detail}`, 'err');
+    else if (status === 'reconnecting' || status === 'connecting') setOnlineStatus(`🟡 ${detail}`, 'warn');
+    else setOnlineStatus(`⚪ ${detail}`, '');
+  },
+  onError(message) {
+    setOnlineStatus(`⚠️ ${message}`, 'err');
+    if (currentMode === 'online' && !document.getElementById('onlineModal').classList.contains('open')) {
+      presentationQueue.enqueue({ title: message, color: '#fb7185', duration: 1.15 });
+    }
+  },
+});
+
+let activeTransport = localTransport;
 
 const qqControls = createQQControls({
   canvas,
@@ -79,14 +230,14 @@ const qqControls = createQQControls({
       latestView &&
       !targeting &&
       !latestView.privacyCurtain &&
-      transport.isHumanTurn() &&
+      activeTransport.isHumanTurn() &&
       latestView.phase === 'aiming' &&
       latestView.shotsRemaining > 0 &&
       !presentationQueue.isBusy()
     ),
   onShoot(payload) {
     sfx.ensure();
-    const res = transport.sendCommand({ type: 'shoot', ...payload });
+    const res = activeTransport.sendCommand({ type: 'shoot', ...payload });
     if (!res.ok && res.error) {
       presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 1.0 });
     }
@@ -217,22 +368,21 @@ function processEventBatch(events) {
         subtitle: ev.subtitle,
         color: ev.color,
         kind: ev.isSecret ? 'secret' : 'card',
-        duration: 1.25,
-        freezeSim: true, // Freezes snowball / laser knockback until banner fades so nothing is blocked!
+        duration: HITSTOP_DURATIONS.card_played,
+        freezeSim: true,
         onStart: () => sfx.playCard(),
         onEnd: () => {
           for (const vfxEv of deferredForCard) runVisualEventNow(vfxEv);
         },
       });
     } else if (ev.type === 'secret_triggered') {
-      // HIT-STOP FREEZE-FRAME! Pause all moving balls, announce Secret dramatically, then resume exact momentum!
       presentationQueue.enqueue({
         badge: '⚡ 暗谋触发！',
         title: ev.title,
         subtitle: ev.subtitle,
         color: ev.color || '#fb7185',
         kind: 'secret',
-        duration: 1.45,
+        duration: HITSTOP_DURATIONS.secret_triggered,
         freezeSim: true,
         onStart: () => sfx.playTrap(),
         onEnd: () => {
@@ -245,14 +395,13 @@ function processEventBatch(events) {
         },
       });
     } else if (ev.type === 'eight_shield_bounce') {
-      // HIT-STOP FREEZE-FRAME for Black 8 Unsealed Shield!
       presentationQueue.enqueue({
         badge: '🛡️ 黑 8 护盾触发',
         title: '黑 8 尚未解封 · 弹回桌心！',
         subtitle: '不直接判负 · 记犯规（换手送自由球）',
         color: '#fbbf24',
         kind: 'shield',
-        duration: 1.4,
+        duration: HITSTOP_DURATIONS.eight_shield_bounce,
         freezeSim: true,
         onStart: () => sfx.playShieldBounce(),
         onEnd: () => {
@@ -268,7 +417,7 @@ function processEventBatch(events) {
         subtitle: ev.subtitle,
         color: '#fbbf24',
         kind: 'gold',
-        duration: 1.35,
+        duration: HITSTOP_DURATIONS.gold_ball_pocketed,
         freezeSim: true,
         onStart: () => sfx.playCoin(),
         onEnd: () => {
@@ -296,18 +445,26 @@ function processEventBatch(events) {
         onStart: () => { if (ev.sfx) sfx.playByName(ev.sfx); },
       });
     } else if (ev.type === 'game_over') {
-      const st = latestRaw || latestView;
-      const win = currentMode === 'pvp' || ev.winner === 'p1';
+      const st = latestView;
+      const mySide = currentMode === 'online' ? (onlineSession?.side || 'p1') : 'p1';
+      const win = currentMode === 'pvp' || ev.winner === mySide;
       sfx.playEnd(win);
       const titleEl = document.getElementById('gameOverTitle');
       if (currentMode === 'pve') {
         titleEl.textContent = ev.winner === 'p1' ? '🎉 胜利！疯癫中八台球之王！' : '💀 败北！AI 赢下了这局';
         titleEl.style.color = ev.winner === 'p1' ? '#34d399' : '#fb7185';
+      } else if (currentMode === 'online') {
+        const winnerName = st ? sideLabel(st, ev.winner) : ev.winner.toUpperCase();
+        titleEl.textContent = ev.winner === mySide
+          ? '🎉 胜利！拿下好友对决！'
+          : `💀 败北！${winnerName} 赢下了这局`;
+        titleEl.style.color = ev.winner === mySide ? '#34d399' : '#fb7185';
       } else {
-        titleEl.textContent = `🏆 ${sideLabel(st, ev.winner)} 获胜！`;
+        titleEl.textContent = `🏆 ${st ? sideLabel(st, ev.winner) : ev.winner} 获胜！`;
         titleEl.style.color = ev.winner === 'p1' ? '#38bdf8' : '#fb7185';
       }
       document.getElementById('gameOverReason').textContent = ev.reason;
+      updateGameOverModalForOnline();
       openModal('gameOverModal');
     } else {
       runVisualEventNow(ev);
@@ -316,7 +473,97 @@ function processEventBatch(events) {
 }
 
 // =========================================================================
-// UI RENDERING
+// ONLINE MODAL & REMATCH UI
+// =========================================================================
+function renderOnlineModal() {
+  const entryEl = document.getElementById('onlineEntryView');
+  const waitingEl = document.getElementById('onlineWaitingView');
+
+  if (!onlineRoomInfo || !onlineSession) {
+    entryEl.style.display = '';
+    waitingEl.style.display = 'none';
+    return;
+  }
+
+  entryEl.style.display = 'none';
+  waitingEl.style.display = '';
+  document.getElementById('waitingRoomCode').textContent = onlineRoomInfo.code;
+
+  for (const side of ['p1', 'p2']) {
+    const p = onlineRoomInfo.players[side];
+    const isMe = onlineSession.side === side;
+    const card = document.getElementById(side === 'p1' ? 'seatCardP1' : 'seatCardP2');
+    const nameEl = document.getElementById(side === 'p1' ? 'seatNameP1' : 'seatNameP2');
+    const statusEl = document.getElementById(side === 'p1' ? 'seatStatusP1' : 'seatStatusP2');
+
+    card.classList.toggle('me', isMe);
+    card.classList.toggle('ready', !!(p && p.ready));
+
+    if (!p) {
+      nameEl.textContent = side === 'p1' ? '等待房主…' : '等待好友加入…';
+      statusEl.textContent = '空位';
+    } else {
+      const dot = p.connected ? '🟢' : '🔴';
+      nameEl.textContent = `${dot} ${p.nickname}${isMe ? ' (我)' : ''}`;
+      if (!p.connected) statusEl.textContent = '断线重连中…';
+      else statusEl.textContent = p.ready ? '✅ 已准备' : '未准备';
+    }
+  }
+
+  const me = onlineRoomInfo.players[onlineSession.side];
+  const readyBtn = document.getElementById('readyToggleBtn');
+  if (me && me.ready) {
+    readyBtn.textContent = '⏸ 取消准备';
+    readyBtn.classList.remove('pulse-ready');
+  } else {
+    readyBtn.textContent = '✅ 点击准备';
+    readyBtn.classList.add('pulse-ready');
+  }
+}
+
+function updateGameOverModalForOnline() {
+  const hintEl = document.getElementById('gameOverRematchHint');
+  const btn = document.getElementById('gameOverRestartBtn');
+
+  if (currentMode !== 'online' || !onlineRoomInfo || !onlineSession) {
+    hintEl.style.display = 'none';
+    btn.disabled = false;
+    btn.textContent = '🔄 再来一局';
+    return;
+  }
+
+  const mySide = onlineSession.side;
+  const oppSide = getOpponent(mySide);
+  const me = onlineRoomInfo.players[mySide];
+  const opp = onlineRoomInfo.players[oppSide];
+
+  if (!opp || !opp.connected) {
+    hintEl.style.display = 'block';
+    hintEl.textContent = '对手已离开或断线，无法发起再来一局';
+    btn.disabled = true;
+    btn.textContent = '对手已离线';
+    return;
+  }
+
+  if (me?.rematchRequested && !opp.rematchRequested) {
+    hintEl.style.display = 'block';
+    hintEl.textContent = '⏳ 已发送再来一局邀请，等待对手确认 (1/2)…';
+    btn.disabled = true;
+    btn.textContent = '等待对方确认…';
+  } else if (!me?.rematchRequested && opp.rematchRequested) {
+    hintEl.style.display = 'block';
+    hintEl.textContent = `🔥 ${opp.nickname} 邀请再来一局！（下局将交替先手开球）`;
+    btn.disabled = false;
+    btn.textContent = '✅ 接受再来一局';
+  } else {
+    hintEl.style.display = 'none';
+    btn.disabled = false;
+    btn.textContent = '🔄 再来一局（交替开球）';
+  }
+}
+
+// =========================================================================
+// UI RENDERING (100% DRIVEN BY REDACTED latestView — ZERO latestRaw!)
 // =========================================================================
 function setFactionPlate(badgeId, tagId, whoText, faction, isTurn) {
   const plate = document.getElementById(badgeId);
@@ -340,13 +587,44 @@ function updateUI() {
   const st = latestView;
   if (!st) return;
 
+  const isOnline = currentMode === 'online';
+  const mySide = st.localSide || 'p1';
   const p1 = st.sides.p1;
   const p2 = st.sides.p2;
 
   document.getElementById('peekAiBtn').style.display = st.mode === 'pve' ? 'inline-flex' : 'none';
+  document.getElementById('emoteWrap').style.display = isOnline ? 'inline-flex' : 'none';
+  const roomChip = document.getElementById('roomCodeChip');
+  if (isOnline && onlineRoomInfo) {
+    roomChip.style.display = 'inline-flex';
+    roomChip.textContent = `🌐 ${onlineRoomInfo.code}`;
+  } else {
+    roomChip.style.display = 'none';
+  }
 
-  setFactionPlate('p1Badge', 'p1FactionTag', st.mode === 'pve' ? '🎯 玩家' : '🎯 P1', p1.faction, st.turn === 'p1');
-  setFactionPlate('p2Badge', 'p2FactionTag', st.mode === 'pve' ? '🤖 AI' : '🔥 P2', p2.faction, st.turn === 'p2');
+  const restartBtn = document.getElementById('restartBtn');
+  restartBtn.textContent = isOnline ? '🏳️' : '🔄';
+  restartBtn.title = isOnline ? '主动认输' : '重开本局';
+
+  if (isOnline) {
+    const p1Seat = onlineRoomInfo?.players?.p1;
+    const p2Seat = onlineRoomInfo?.players?.p2;
+    const p1Dot = p1Seat ? (p1Seat.connected ? '🟢 ' : '🔴 ') : '';
+    const p2Dot = p2Seat ? (p2Seat.connected ? '🟢 ' : '🔴 ') : '';
+    setFactionPlate(
+      'p1Badge', 'p1FactionTag',
+      `${p1Dot}${sideLabel(st, 'p1')}${mySide === 'p1' ? ' (我)' : ''}`,
+      p1.faction, st.turn === 'p1'
+    );
+    setFactionPlate(
+      'p2Badge', 'p2FactionTag',
+      `${p2Dot}${sideLabel(st, 'p2')}${mySide === 'p2' ? ' (我)' : ''}`,
+      p2.faction, st.turn === 'p2'
+    );
+  } else {
+    setFactionPlate('p1Badge', 'p1FactionTag', st.mode === 'pve' ? '🎯 玩家' : '🎯 P1', p1.faction, st.turn === 'p1');
+    setFactionPlate('p2Badge', 'p2FactionTag', st.mode === 'pve' ? '🤖 AI' : '🔥 P2', p2.faction, st.turn === 'p2');
+  }
 
   const turnBadge = document.getElementById('turnBadge');
   turnBadge.textContent = `${sideLabel(st, st.turn)} 回合`;
@@ -379,7 +657,7 @@ function updateUI() {
     `${sideLabel(st, opp)}复仇 +${oppSide.nextTurnBonusMana}费/+${oppSide.nextTurnBonusDraw}牌`;
 
   const endBtn = document.getElementById('endTurnBtn');
-  const canEnd = transport.isHumanTurn() && canEndTurnNow(latestRaw, st.turn);
+  const canEnd = activeTransport.isHumanTurn() && canEndTurnNow(st, st.turn);
   endBtn.disabled = !canEnd;
   endBtn.classList.toggle('pulse-ready', canEnd && st.shotsRemaining === 0);
 
@@ -390,17 +668,16 @@ function updateUI() {
     `${p2.mana} / ${p2.effectiveMaxMana}${p2.turnCardDiscount ? ` (-${p2.turnCardDiscount})` : ''}`;
   document.getElementById('p2ManaPill').classList.toggle('overcharged', p2.mana > p2.effectiveMaxMana);
 
-  document.getElementById('p1DeckHud').textContent = `牌库 ${p1.deckCount}`;
-  document.getElementById('p2DeckHud').textContent = `手牌 ${p2.handCount}`;
+  document.getElementById('p1DeckHud').textContent = isOnline ? `手牌${p1.handCount} · 库${p1.deckCount}` : `牌库 ${p1.deckCount}`;
+  document.getElementById('p2DeckHud').textContent = isOnline ? `手牌${p2.handCount} · 库${p2.deckCount}` : `手牌 ${p2.handCount}`;
 
-  const viewSide = st.localSide || 'p1';
   document.getElementById('handTitleText').textContent =
-    `🃏 ${sideLabel(st, viewSide)} 手牌 (${st.sides[viewSide].handCount}/${CONST.HAND_LIMIT}) · 悬停查看详细说明`;
+    `🃏 ${sideLabel(st, mySide)} 手牌 (${st.sides[mySide].handCount}/${CONST.HAND_LIMIT}) · 悬停查看详细说明`;
   document.getElementById('roundCountText').textContent =
     `第 ${st.roundNumber} 轮 · 场上 ${getActiveBallCount(st)}/${CONST.MAX_ON_TABLE_BALLS} 球`;
 
   const useQQGhostCursor =
-    transport.isHumanTurn() && st.phase === 'aiming' && st.shotsRemaining > 0 && !targeting && !st.privacyCurtain;
+    activeTransport.isHumanTurn() && st.phase === 'aiming' && st.shotsRemaining > 0 && !targeting && !st.privacyCurtain;
   canvas.classList.toggle('show-cursor', !useQQGhostCursor);
 
   renderMiniBalls('p1BallsHud', 'p1');
@@ -408,7 +685,7 @@ function updateUI() {
   renderTrapSlots('p1');
   renderTrapSlots('p2');
   renderBanner();
-  renderHand(viewSide);
+  renderHand(mySide);
   renderLogs();
 }
 
@@ -420,8 +697,8 @@ function renderMiniBalls(elId, side) {
     el.innerHTML = '';
     return;
   }
+  const remCount = getRemainingOwnCount(st, side);
   const balls = st.balls.filter(b => b.type === 'object' && b.faction === fac);
-  const remaining = balls.filter(b => !b.pocketed);
   balls.sort((a, b) => (a.pocketed === b.pocketed ? a.id - b.id : a.pocketed ? 1 : -1));
   const displayBalls = balls.slice(0, 7);
   let html = '';
@@ -434,10 +711,10 @@ function renderMiniBalls(elId, side) {
       html += `<span class="mini-ball ${extraCls} ${b.pocketed ? 'pocketed' : ''}" style="background:${b.color}">${label}</span>`;
     }
   }
-  if (remaining.length === 0) {
+  if (remCount === 0) {
     html += `<span class="mini-ball eight-ready" title="黑 8 赛点！">8</span>`;
   } else {
-    html += `<span class="mini-count-tag">剩${remaining.length}</span>`;
+    html += `<span class="mini-count-tag">剩${remCount}</span>`;
   }
   el.innerHTML = html;
 }
@@ -489,12 +766,35 @@ function renderBanner() {
   if (unpaidLoan > 0) chips.push(`<span class="mod-chip curse">💸 欠高利贷×${unpaidLoan}</span>`);
   modsEl.innerHTML = chips.join('');
 
+  // Online opponent disconnect grace notice (never steals control with AI!)
+  if (currentMode === 'online' && onlineRoomInfo && onlineSession && st.phase !== 'gameover') {
+    const oppSide = getOpponent(onlineSession.side);
+    const peerSeat = onlineRoomInfo.players[oppSide];
+    if (peerSeat && !peerSeat.connected) {
+      banner.classList.add('targeting');
+      const secLeft = peerSeat.graceRemainingSec ?? onlineRoomInfo.disconnectGraceSec;
+      textEl.textContent = `⚠️ 对手（${peerSeat.nickname}）暂时断线，正在等待重连（剩余 ${secLeft} 秒，超时自动判负）…`;
+      if (peerSeat.canClaimDisconnectWin) {
+        actEl.innerHTML = `<button class="pill-btn danger-btn" id="claimDisconnectWinBtn">🏆 判定对手逃跑获胜</button>`;
+        document.getElementById('claimDisconnectWinBtn').onclick = () => wsTransport.claimDisconnectWin();
+      }
+      return;
+    }
+  }
+
   if (st.phase === 'gameover') {
     textEl.textContent = `🏆 对局结束：${st.winReason}`;
     return;
   }
-  if (!transport.isHumanTurn()) {
-    textEl.textContent = st.phase === 'simulating' ? '🤖 AI 物理结算中…' : '🤖 AI 正在思考并逐张出牌…';
+  if (!activeTransport.isHumanTurn()) {
+    if (currentMode === 'online') {
+      const oppName = sideLabel(st, st.turn);
+      textEl.textContent = st.phase === 'simulating'
+        ? `🎱 ${oppName} 物理碰撞结算中…`
+        : `⏳ 等待 ${oppName} 思考出牌或瞄准出杆…`;
+    } else {
+      textEl.textContent = st.phase === 'simulating' ? '🤖 AI 物理结算中…' : '🤖 AI 正在思考并逐张出牌…';
+    }
     return;
   }
   if (st.phase === 'simulating') {
@@ -526,8 +826,8 @@ function renderBanner() {
       textEl.textContent = '🎱 开球自由球：点击左侧绿色开球区内任意位置摆放白球（也可直接点右侧确认默认位）';
       actEl.innerHTML = `<button class="pill-btn" id="defaultBreakBtn">✅ 使用默认开球位</button>`;
       document.getElementById('defaultBreakBtn').onclick = () => {
-        const b = getPlayBounds(latestRaw);
-        transport.sendCommand({ type: 'place_cue', x: b.left + b.width * 0.25, y: CONST.TABLE_CY });
+        const b = getPlayBounds(latestView);
+        activeTransport.sendCommand({ type: 'place_cue', x: b.left + b.width * 0.25, y: CONST.TABLE_CY });
       };
     } else {
       textEl.textContent = '🧲 自由球模式：点击台面任意合法空位摆放白球（也可先出牌）。';
@@ -536,7 +836,7 @@ function renderBanner() {
   }
 
   const open = isOpenTable(st);
-  const ownLeft = getRemainingOwnBalls(st, st.turn).length;
+  const ownLeft = getRemainingOwnCount(st, st.turn);
   const goalStr = open
     ? (st.totalShots === 0 ? '开球杆（开放台面，不锁花色）' : '开放台面（首个合法进袋球定花色）')
     : ownLeft > 0
@@ -551,7 +851,7 @@ function renderBanner() {
     actEl.innerHTML = `<button class="pill-btn" id="repositionCueBtn">🧲 重摆白球</button>`;
     document.getElementById('repositionCueBtn').onclick = () => {
       qqControls.unlockAim();
-      transport.sendCommand({ type: 'reposition_cue' });
+      activeTransport.sendCommand({ type: 'reposition_cue' });
     };
   }
 }
@@ -571,9 +871,9 @@ function renderHand(viewSide) {
     const def = CARD_MAP[cid];
     const effCost = getEffectiveCardCost(st, viewSide, def);
     const isDiscounted = effCost < def.cost;
-    const blockReason = !transport.isHumanTurn()
+    const blockReason = !activeTransport.isHumanTurn()
       ? '等待回合'
-      : getCardPlayBlockReason(latestRaw, viewSide, cid);
+      : getCardPlayBlockReason(st, viewSide, cid);
     const isSelected = targeting && targeting.cardIndex === idx;
 
     const cardEl = document.createElement('div');
@@ -606,10 +906,13 @@ function renderLogs() {
 // CANVAS POINTER & TARGETING INTERACTIONS
 // =========================================================================
 function onHumanCardClick(side, handIndex) {
-  if (!transport.isHumanTurn() || !latestRaw || presentationQueue.isBusy()) return;
-  const cid = latestRaw.sides[side].hand[handIndex];
+  if (!activeTransport.isHumanTurn() || !latestView || presentationQueue.isBusy()) return;
+  const hand = latestView.sides[side]?.hand;
+  if (!hand) return;
+  const cid = hand[handIndex];
+  if (!cid) return;
   const def = CARD_MAP[cid];
-  if (getCardPlayBlockReason(latestRaw, side, cid)) return;
+  if (getCardPlayBlockReason(latestView, side, cid)) return;
 
   if (targeting && targeting.cardIndex === handIndex) {
     targeting = null;
@@ -620,7 +923,7 @@ function onHumanCardClick(side, handIndex) {
   qqControls.unlockAim();
   if (def.target === 'none') {
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex, payload: {} });
+    activeTransport.sendCommand({ type: 'play_card', handIndex, payload: {} });
   } else {
     targeting = {
       side,
@@ -669,7 +972,7 @@ function handleTargetingMouseDown(x, y) {
   }
 
   if (cid === 'gold_ball') {
-    const ok = isLegalCircleSpot(latestRaw, x, y, CONST.BALL_R, {
+    const ok = isLegalCircleSpot(latestView, x, y, CONST.BALL_R, {
       minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
       minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
       pocketPadding: 18,
@@ -681,10 +984,10 @@ function handleTargetingMouseDown(x, y) {
     }
     const { cardIndex } = tg;
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
   } else if (cid === 'overpass') {
     if (tg.step === 1) {
-      if (!isLegalCircleSpot(latestRaw, x, y, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 })) {
+      if (!isLegalCircleSpot(latestView, x, y, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 })) {
         presentationQueue.enqueue({ title: '高架入口需放在合法空位！', color: '#fb7185', duration: 0.9 });
         return;
       }
@@ -696,7 +999,7 @@ function handleTargetingMouseDown(x, y) {
       if (!p) return;
       const { cardIndex, entryPos } = tg;
       targeting = null;
-      transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { entryX: entryPos.x, entryY: entryPos.y, exitUid: p.uid } });
+      activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { entryX: entryPos.x, entryY: entryPos.y, exitUid: p.uid } });
     }
   } else if (cid === 'portal_pockets') {
     const p = findClickedPocket(x, y);
@@ -709,14 +1012,14 @@ function handleTargetingMouseDown(x, y) {
       if (p.uid === tg.firstPocketUid) return;
       const { cardIndex, firstPocketUid } = tg;
       targeting = null;
-      transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { uidA: firstPocketUid, uidB: p.uid } });
+      activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { uidA: firstPocketUid, uidB: p.uid } });
     }
   } else if (cid === 'call_pocket') {
     const p = findClickedPocket(x, y);
     if (!p) return;
     const { cardIndex } = tg;
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { pocketUid: p.uid } });
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { pocketUid: p.uid } });
   } else if (cid === 'snowball') {
     const cue = getCueBall(latestView);
     if (!cue || cue.pocketed) return;
@@ -725,11 +1028,11 @@ function handleTargetingMouseDown(x, y) {
     if (Math.hypot(dx, dy) < 5) return;
     const { cardIndex } = tg;
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { dirX: dx, dirY: dy } });
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { dirX: dx, dirY: dy } });
   } else if (cid === 'paint_bomb') {
     const { cardIndex } = tg;
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
   }
 }
 
@@ -768,7 +1071,7 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
   if (e.button !== 0) return;
-  if (!latestView || !transport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
+  if (!latestView || !activeTransport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
   if (presentationQueue.isBusy()) return;
 
   const pt = getCanvasCoords(e);
@@ -777,7 +1080,7 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
   if (latestView.phase === 'placing') {
-    const res = transport.sendCommand({ type: 'place_cue', x: pt.x, y: pt.y });
+    const res = activeTransport.sendCommand({ type: 'place_cue', x: pt.x, y: pt.y });
     if (!res.ok && res.error) {
       presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.95 });
     }
@@ -805,36 +1108,73 @@ window.addEventListener('mouseup', (e) => {
     }
     const { cardIndex } = tg;
     targeting = null;
-    transport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x1, y1, x2, y2 } });
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x1, y1, x2, y2 } });
   }
 });
 
 window.addEventListener('keydown', (e) => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if ((e.key === 'r' || e.key === 'R') && targeting && targeting.cardId === 'star_laser') {
     targeting.hoverAngle += Math.PI / 12;
   } else if (e.key === 'Escape') {
     if (targeting) { targeting = null; updateUI(); }
     closeModal('rulesModal');
+    document.getElementById('emotePopover').classList.remove('open');
   }
 });
 
 // =========================================================================
-// LOBBY, TOOLBAR & GALLERY WIRING
+// LOBBY, ONLINE ROOM, EMOTES, TOOLBAR & GALLERY WIRING
 // =========================================================================
-function startMode(mode) {
+function startLocalMode(mode) {
+  if (currentMode === 'online') {
+    wsTransport.leaveRoom();
+    updateUrlRoomParam(null);
+  }
   currentMode = mode;
+  activeTransport = localTransport;
+  onlineRoomInfo = null;
+  onlineSession = null;
   targeting = null;
+  remoteAimPreview = null;
   qqControls.unlockAim();
   qqControls.resetSpinAndElev();
   renderer.clearVFX();
+  closeModal('onlineModal');
   closeModal('gameOverModal');
   closeModal('privacyCurtain');
   document.getElementById('lobbyOverlay').classList.add('hidden');
-  transport.startNewGame(mode);
+  localTransport.startNewGame(mode);
 }
 
-document.getElementById('lobbyPveBtn').onclick = () => startMode('pve');
-document.getElementById('lobbyPvpBtn').onclick = () => startMode('pvp');
+function openOnlineLobby(prefillCode = '') {
+  currentMode = 'online';
+  activeTransport = wsTransport;
+  const nickInput = document.getElementById('onlineNickInput');
+  if (!nickInput.value) {
+    try {
+      nickInput.value = localStorage.getItem(NICK_STORAGE_KEY) || '';
+    } catch {}
+  }
+  if (prefillCode) {
+    document.getElementById('joinCodeInput').value = prefillCode;
+  }
+  renderOnlineModal();
+  openModal('onlineModal');
+  wsTransport.connect();
+}
+
+function readAndSaveNickname() {
+  const val = (document.getElementById('onlineNickInput').value || '').trim().slice(0, 12);
+  if (val) {
+    try { localStorage.setItem(NICK_STORAGE_KEY, val); } catch {}
+  }
+  return val;
+}
+
+document.getElementById('lobbyPveBtn').onclick = () => startLocalMode('pve');
+document.getElementById('lobbyPvpBtn').onclick = () => startLocalMode('pvp');
+document.getElementById('lobbyOnlineBtn').onclick = () => openOnlineLobby();
 document.getElementById('lobbyGalleryBtn').onclick = () => openModal('rulesModal');
 document.getElementById('lobbyFeltBtn').onclick = () => {
   const name = renderer.toggleFeltTheme();
@@ -845,15 +1185,105 @@ document.getElementById('feltBtn').onclick = () => {
   document.getElementById('lobbyFeltBtn').textContent = `🎨 台呢主题：${name}`;
 };
 
+// Online modal controls
+document.getElementById('closeOnlineBtn').onclick = () => {
+  if (onlineSession && onlineRoomInfo?.status === 'waiting') {
+    wsTransport.leaveRoom();
+  }
+  closeModal('onlineModal');
+  if (!onlineRoomInfo || onlineRoomInfo.status !== 'playing') {
+    currentMode = 'pve';
+    activeTransport = localTransport;
+  }
+};
+
+document.getElementById('createRoomBtn').onclick = () => {
+  sfx.ensure();
+  const nick = readAndSaveNickname();
+  wsTransport.createRoom(nick);
+};
+
+document.getElementById('joinRoomBtn').onclick = () => {
+  sfx.ensure();
+  const nick = readAndSaveNickname();
+  const code = normalizeRoomCode(document.getElementById('joinCodeInput').value);
+  if (code.length !== 6) {
+    setOnlineStatus('⚠️ 请输入 6 位房间码或直接粘贴完整邀请链接', 'err');
+    return;
+  }
+  document.getElementById('joinCodeInput').value = code;
+  wsTransport.joinRoom(code, nick);
+};
+
+document.getElementById('joinCodeInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('joinRoomBtn').click();
+});
+
+document.getElementById('readyToggleBtn').onclick = () => {
+  if (!onlineRoomInfo || !onlineSession) return;
+  const me = onlineRoomInfo.players[onlineSession.side];
+  wsTransport.setReady(!(me && me.ready));
+};
+
+document.getElementById('leaveRoomBtn').onclick = () => {
+  wsTransport.leaveRoom();
+  updateUrlRoomParam(null);
+  renderOnlineModal();
+};
+
+document.getElementById('copyInviteBtn').onclick = async function () {
+  if (!onlineRoomInfo) return;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${onlineRoomInfo.code}`;
+  const ok = await copyTextToClipboard(inviteUrl);
+  this.textContent = ok ? '✅ 已复制邀请链接！' : '⚠️ 请手动复制地址栏';
+  setTimeout(() => { this.textContent = '📋 复制邀请链接'; }, 1800);
+};
+
+document.getElementById('copyCodeBtn').onclick = async function () {
+  if (!onlineRoomInfo) return;
+  const ok = await copyTextToClipboard(onlineRoomInfo.code);
+  this.textContent = ok ? '✅ 已复制房间码！' : '⚠️ 复制失败';
+  setTimeout(() => { this.textContent = '🔢 仅复制房间码'; }, 1600);
+};
+
+document.getElementById('roomCodeChip').onclick = async () => {
+  if (!onlineRoomInfo) return;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${onlineRoomInfo.code}`;
+  await copyTextToClipboard(inviteUrl);
+  presentationQueue.enqueue({ title: `已复制房间 ${onlineRoomInfo.code} 邀请链接！`, color: '#38bdf8', duration: 1.0 });
+};
+
+// Emote popover
+const emotePopover = document.getElementById('emotePopover');
+emotePopover.innerHTML = EMOTES.map(
+  (em) => `<button class="emote-item-btn" data-emote="${em.id}">${em.label}</button>`
+).join('');
+emotePopover.addEventListener('click', (e) => {
+  const btn = e.target.closest('.emote-item-btn');
+  if (!btn) return;
+  wsTransport.sendEmote(btn.dataset.emote);
+  emotePopover.classList.remove('open');
+});
+document.getElementById('emoteToggleBtn').onclick = (e) => {
+  e.stopPropagation();
+  emotePopover.classList.toggle('open');
+};
+window.addEventListener('click', (e) => {
+  if (!e.target.closest('#emoteWrap')) {
+    emotePopover.classList.remove('open');
+  }
+});
+
+// Toolbar & Game Over actions
 document.getElementById('endTurnBtn').onclick = () => {
   targeting = null;
   qqControls.unlockAim();
-  transport.sendCommand({ type: 'end_turn' });
+  activeTransport.sendCommand({ type: 'end_turn' });
 };
 document.getElementById('peekAiBtn').onclick = function () {
   peekAiTraps = !peekAiTraps;
   this.classList.toggle('active', peekAiTraps);
-  transport.setRevealAiTraps(peekAiTraps);
+  localTransport.setRevealAiTraps(peekAiTraps);
 };
 document.getElementById('soundBtn').onclick = function () {
   sfx.enabled = !sfx.enabled;
@@ -868,18 +1298,47 @@ document.getElementById('closeLogBtn').onclick = () => {
 document.getElementById('rulesBtn').onclick = () => openModal('rulesModal');
 document.getElementById('closeRulesBtn').onclick = () => closeModal('rulesModal');
 document.getElementById('rulesModal').onclick = (e) => { if (e.target.id === 'rulesModal') closeModal('rulesModal'); };
-document.getElementById('restartBtn').onclick = () => startMode(currentMode);
-document.getElementById('gameOverRestartBtn').onclick = () => startMode(currentMode);
-document.getElementById('gameOverLobbyBtn').onclick = () => {
+
+document.getElementById('restartBtn').onclick = () => {
+  if (currentMode === 'online') {
+    if (latestView && latestView.phase !== 'gameover') {
+      if (window.confirm('确定主动认输并结束本局吗？')) {
+        wsTransport.forfeit();
+      }
+    }
+    return;
+  }
+  startLocalMode(currentMode);
+};
+
+document.getElementById('gameOverRestartBtn').onclick = () => {
+  if (currentMode === 'online') {
+    wsTransport.requestRematch();
+    return;
+  }
+  startLocalMode(currentMode);
+};
+
+function returnToMainLobby() {
+  if (currentMode === 'online') {
+    if (latestView && latestView.phase !== 'gameover' && onlineRoomInfo?.status === 'playing') {
+      if (!window.confirm('对局尚未结束，离开房间将判负，确定返回大厅吗？')) return;
+    }
+    wsTransport.leaveRoom();
+    updateUrlRoomParam(null);
+    currentMode = 'pve';
+    activeTransport = localTransport;
+  }
   closeModal('gameOverModal');
+  closeModal('onlineModal');
   document.getElementById('lobbyOverlay').classList.remove('hidden');
-};
-document.getElementById('backLobbyBtn').onclick = () => {
-  document.getElementById('lobbyOverlay').classList.remove('hidden');
-};
+}
+
+document.getElementById('gameOverLobbyBtn').onclick = returnToMainLobby;
+document.getElementById('backLobbyBtn').onclick = returnToMainLobby;
 document.getElementById('curtainContinueBtn').onclick = () => {
   closeModal('privacyCurtain');
-  transport.dismissPrivacyCurtain();
+  localTransport.dismissPrivacyCurtain();
 };
 
 document.getElementById('rulesCardGrid').innerHTML = CARD_DEFS.map((c, idx) => `
@@ -892,7 +1351,21 @@ document.getElementById('rulesCardGrid').innerHTML = CARD_DEFS.map((c, idx) => `
   </div>
 `).join('');
 
-transport.startNewGame('pve');
+// Boot: initialize local preview table behind lobby, then inspect URL ?room= or saved session!
+localTransport.startNewGame('pve');
+
+(function bootstrapOnlineEntry() {
+  const urlCode = normalizeRoomCode(new URLSearchParams(window.location.search).get('room') || '');
+  const saved = loadSavedOnlineSession();
+  if (saved && (!urlCode || urlCode === saved.roomCode)) {
+    openOnlineLobby(saved.roomCode);
+    setOnlineStatus(`🟡 检测到未结束的房间 ${saved.roomCode}，正在自动断点重连…`, 'warn');
+    wsTransport.tryReconnectSession(saved);
+  } else if (urlCode.length === 6) {
+    openOnlineLobby(urlCode);
+    setOnlineStatus(`🔗 已识别邀请房间号 ${urlCode}，填写昵称后点击「加入」即可进房！`, 'ok');
+  }
+})();
 
 let lastTs = performance.now();
 function loop(ts) {
@@ -901,15 +1374,42 @@ function loop(ts) {
 
   presentationQueue.update(dtSec);
   qqControls.update(dtSec);
-  transport.tick(dtSec);
+  activeTransport.tick(dtSec);
   renderer.update(dtSec, latestView, presentationQueue.isSimFrozen());
+
+  // 12Hz live opponent aim preview broadcast during online aiming phase
+  if (currentMode === 'online' && activeTransport === wsTransport && latestView) {
+    const canSendAim =
+      wsTransport.isHumanTurn() &&
+      latestView.phase === 'aiming' &&
+      latestView.shotsRemaining > 0 &&
+      !targeting &&
+      !presentationQueue.isBusy();
+    if (canSendAim && (qqControls.state.mouseInside || qqControls.state.locked)) {
+      const cue = getCueBall(latestView);
+      if (cue && !cue.pocketed) {
+        const ghostDist = qqControls.state.locked
+          ? qqControls.state.lockedDist
+          : Math.max(cue.r * 2.2, Math.hypot(qqControls.state.mouseX - cue.x, qqControls.state.mouseY - cue.y));
+        wsTransport.sendAimPreview({
+          active: true,
+          angle: qqControls.state.angle,
+          power: qqControls.state.power,
+          locked: qqControls.state.locked,
+          ghostDist,
+        });
+      }
+    } else if (wsTransport.isHumanTurn() && latestView.phase === 'aiming') {
+      wsTransport.sendAimPreview({ active: false });
+    }
+  }
 
   if (latestView) {
     renderer.render(latestView, {
       qqState: qqControls.state,
       targeting,
-      isHumanTurn: transport.isHumanTurn(),
-      aiAimPreview,
+      isHumanTurn: activeTransport.isHumanTurn(),
+      remoteAimPreview,
     });
   }
 

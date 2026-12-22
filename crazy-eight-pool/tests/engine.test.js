@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONST } from '../src/engine/constants.js';
-import { getAllPockets, getCueBall, getEightBall, getGoldBall, getPlayBounds, getStandardPockets, isOpenTable } from '../src/engine/cards.js';
+import { getAllPockets, getCueBall, getEightBall, getGoldBall, getPlayBounds, getStandardPockets, isMatchPoint, isOpenTable } from '../src/engine/cards.js';
 import { computeSafeEjectVector } from '../src/engine/helpers.js';
-import { applyCommand, createGame, getCardPlayBlockReason, runSimulationToRest, stepSimulationTick } from '../src/engine/engine.js';
+import { applyCommand, createGame, forfeitGame, getCardPlayBlockReason, runSimulationToRest, stepSimulationTick } from '../src/engine/engine.js';
 import { redactStateForViewer } from '../src/engine/redact.js';
 import { createBall3DTracker } from '../src/client/render/ball-3d.js';
 
@@ -446,4 +446,58 @@ test('12. Ball3DTracker handles dynamically spawned Gold Ball rendered during Hi
     gb.x += 5;
     tracker.update(state, 1 / 60);
   });
+});
+
+test('13. Blind Box redacted view hides ball identities yet preserves Match-Point & card-play checks', () => {
+  const { state } = createGame({ mode: 'online', seed: 707 });
+  readyAiming(state);
+  state.sides.p1.faction = 'solid';
+  state.sides.p2.faction = 'stripe';
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['blind_box', 'paint_bomb', 'timid_eight'];
+  state.totalShots = 2;
+
+  const castRes = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
+  assert.equal(castRes.ok, true);
+
+  const view = redactStateForViewer(state, 'p1');
+  const maskedBalls = view.balls.filter(b => !b.pocketed && b.type === 'masked');
+  assert.equal(maskedBalls.length, 15, 'All 15 non-cue balls must be strictly masked in redacted view');
+  for (const mb of maskedBalls) {
+    assert.equal(mb.num, 0);
+    assert.equal(mb.faction, null);
+  }
+
+  // Must NOT falsely claim Match Point or block paint_bomb / timid_eight!
+  assert.equal(view.sides.p1.remainingOwnCount, 7);
+  assert.equal(view.sides.p2.remainingOwnCount, 7);
+  assert.equal(view.eightBallPocketed, false);
+  assert.equal(isMatchPoint(view, 'p1'), false);
+  assert.equal(isMatchPoint(view, 'p2'), false);
+  assert.equal(getCardPlayBlockReason(view, 'p1', 'paint_bomb'), null);
+  assert.equal(getCardPlayBlockReason(view, 'p1', 'timid_eight'), null);
+});
+
+test('14. Alternating startingSide, forfeitGame, and NaN network input sanitization', () => {
+  const { state } = createGame({ mode: 'online', seed: 808, startingSide: 'p2', playerNames: { p1: '甲', p2: '乙' } });
+  assert.equal(state.turn, 'p2');
+  assert.equal(state.startingSide, 'p2');
+
+  // Reject NaN coordinates on place_cue
+  const badPlace = applyCommand(state, { type: 'place_cue', side: 'p2', x: NaN, y: 280 });
+  assert.equal(badPlace.ok, false);
+
+  // Legal place & reject NaN angle on shoot
+  const b = getPlayBounds(state);
+  assert.equal(applyCommand(state, { type: 'place_cue', side: 'p2', x: b.left + b.width * 0.25, y: CONST.TABLE_CY }).ok, true);
+  const badShot = applyCommand(state, { type: 'shoot', side: 'p2', angle: NaN, power: 0.5 });
+  assert.equal(badShot.ok, false);
+
+  // Forfeit ends match cleanly with winner = opponent
+  const events = [];
+  const fRes = forfeitGame(state, events, 'p2', '乙主动认输');
+  assert.equal(fRes.ok, true);
+  assert.equal(state.phase, 'gameover');
+  assert.equal(state.winner, 'p1');
+  assert.ok(events.some(e => e.type === 'game_over' && e.winner === 'p1'));
 });

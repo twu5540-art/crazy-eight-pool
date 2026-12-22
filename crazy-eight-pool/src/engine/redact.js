@@ -1,9 +1,10 @@
 // Viewer-specific state redaction (zero private info leak for online & local PvP)
-import { isMaskedBall } from './cards.js';
+import { getEightBall, getRemainingOwnBalls, isMaskedBall } from './cards.js';
 
 export function redactStateForViewer(state, viewerSide, opts = {}) {
   const { revealAiTraps = false, hideAllForCurtain = false } = opts;
   const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
+  const eight = getEightBall(state);
 
   const redactSide = (sideKey) => {
     const s = state.sides[sideKey];
@@ -24,6 +25,7 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       deckCount: s.deck.length,
       discardCount: s.discard.length,
       handCount: s.hand.length,
+      remainingOwnCount: getRemainingOwnBalls(state, sideKey).length,
       hand: isSelf ? [...s.hand] : null,
       traps: s.traps.map((t) =>
         canSeeTraps
@@ -53,6 +55,9 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
         pocketed: b.pocketed,
         masked: true,
         overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
+        wx: b.wx || 0,
+        wy: b.wy || 0,
+        wz: b.wz || 0,
       };
     }
     return {
@@ -79,7 +84,9 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
 
   return {
     mode: state.mode,
+    startingSide: state.startingSide || 'p1',
     turn: state.turn,
+    eightBallPocketed: !!(eight && eight.pocketed),
     roundNumber: state.roundNumber,
     totalTurns: state.totalTurns,
     totalShots: state.totalShots,

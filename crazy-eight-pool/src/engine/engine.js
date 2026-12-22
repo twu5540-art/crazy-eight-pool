@@ -16,6 +16,7 @@ import {
   getOpponent,
   getPlayBounds,
   getRemainingOwnBalls,
+  getRemainingOwnCount,
   getStandardPockets,
   isBothMatchPoint,
   isMatchPoint,
@@ -171,8 +172,10 @@ export function createGame(options = {}) {
     mode = 'pve', // 'pve' | 'pvp' | 'online'
     seed = Date.now() >>> 0,
     playerNames = null,
+    startingSide: rawStarter = 'p1',
   } = options;
 
+  const startingSide = rawStarter === 'p2' ? 'p2' : 'p1';
   const rng = createRng(seed);
   const events = [];
 
@@ -180,7 +183,8 @@ export function createGame(options = {}) {
     mode,
     seed,
     rng,
-    turn: 'p1',
+    startingSide,
+    turn: startingSide,
     roundNumber: 1,
     totalTurns: 0,
     totalShots: 0,
@@ -232,7 +236,7 @@ export function createGame(options = {}) {
 
   const modeName = mode === 'pve' ? '人机对战 (vs AI)' : mode === 'online' ? '好友线上联机' : '同屏双人 (本地 1v1)';
   addLog(state, events, 'sys', `🎱 《疯癫中八台球》开局！【${modeName}】请先在开球线左侧自由摆放白球，黑 8 未清台前受护盾保护！`);
-  startTurn(state, events, 'p1', true, true);
+  startTurn(state, events, startingSide, true, true);
   return { state, events };
 }
 
@@ -264,7 +268,7 @@ function decrementEffectsForOwner(state, events, owner) {
 export function startTurn(state, events, side, grantFreeBall, isFirstTurn = false) {
   state.turn = side;
   state.totalTurns++;
-  if (!isFirstTurn && side === 'p1') state.roundNumber++;
+  if (!isFirstTurn && side === (state.startingSide || 'p1')) state.roundNumber++;
 
   state.shotsRemaining = 1;
   state.shotsTakenThisTurn = 0;
@@ -358,8 +362,8 @@ export function getCardPlayBlockReason(state, side, cardId) {
   if (def.category === 'secret') {
     if (s.traps.length >= CONST.MAX_SECRETS) return `已达${CONST.MAX_SECRETS}道暗谋上限`;
     if (s.traps.some(t => t.id === cardId)) return '已有同名暗谋';
-    if (cardId === 'secret_swap' && getRemainingOwnBalls(state, side).length === 0) return '己方无剩余彩球';
-    if (cardId === 'secret_matryoshka' && getRemainingOwnBalls(state, opp).length === 0) return '敌方无剩余彩球';
+    if (cardId === 'secret_swap' && getRemainingOwnCount(state, side) === 0) return '己方无剩余彩球';
+    if (cardId === 'secret_matryoshka' && getRemainingOwnCount(state, opp) === 0) return '敌方无剩余彩球';
   }
 
   if (cardId === 'black_hole_party' && state.blackHolePartyTurn) return '本回合已激活';
@@ -371,22 +375,25 @@ export function getCardPlayBlockReason(state, side, cardId) {
   if (cardId === 'airdrop_balls' && getActiveBallCount(state) >= CONST.MAX_ON_TABLE_BALLS) {
     return `已达${CONST.MAX_ON_TABLE_BALLS}球上限`;
   }
-  if (cardId === 'paint_bomb' && getRemainingOwnBalls(state, side).length === 0) return '己方无剩余彩球';
+  if (cardId === 'paint_bomb' && getRemainingOwnCount(state, side) === 0) return '己方无剩余彩球';
   if (cardId === 'blind_box') {
     const targetables = state.balls.filter(b => !b.pocketed && b.type !== 'cue' && b.type !== 'gold_ball');
     if (targetables.length < 2) return '台面彩球不足2颗';
   }
   if (cardId === 'wash_hands') {
     if (state.shotsTakenThisTurn > 0) return '仅限未击球时用';
-    if (getRemainingOwnBalls(state, side).length === 0) return '己方无剩余彩球';
+    if (getRemainingOwnCount(state, side) === 0) return '己方无剩余彩球';
   }
   if (cardId === 'bloat_enemy') {
-    if (getRemainingOwnBalls(state, opp).length === 0) return '敌方无剩余彩球';
+    if (getRemainingOwnCount(state, opp) === 0) return '敌方无剩余彩球';
     if (state.bloatDebuff && state.bloatDebuff.targetSide === opp) return '敌方已膨胀';
   }
   if (cardId === 'timid_eight') {
     const e8 = getEightBall(state);
-    if (!e8 || e8.pocketed) return '黑8不在台面';
+    const eightOnTable = typeof state.eightBallPocketed === 'boolean'
+      ? !state.eightBallPocketed
+      : !!(e8 && !e8.pocketed);
+    if (!eightOnTable) return '黑8不在台面';
     if (isBothMatchPoint(state)) return '双方均在黑8赛点';
   }
   if (cardId === 'call_pocket') {
@@ -400,7 +407,7 @@ export function getCardPlayBlockReason(state, side, cardId) {
 function validateCardPayload(state, cardId, payload) {
   const p = payload || {};
   if (cardId === 'gold_ball') {
-    if (typeof p.x !== 'number' || typeof p.y !== 'number') return false;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
     return isLegalCircleSpot(state, p.x, p.y, CONST.BALL_R, {
       minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
       minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
@@ -409,7 +416,7 @@ function validateCardPayload(state, cardId, payload) {
     });
   }
   if (cardId === 'overpass') {
-    if (typeof p.entryX !== 'number' || typeof p.entryY !== 'number' || !p.exitUid) return false;
+    if (!Number.isFinite(p.entryX) || !Number.isFinite(p.entryY) || !p.exitUid) return false;
     if (!findPocketByUid(state, p.exitUid)) return false;
     return isLegalCircleSpot(state, p.entryX, p.entryY, CONST.OVERPASS_ENTRY_R, { pocketPadding: 14, ballPadding: 6 });
   }
@@ -421,13 +428,13 @@ function validateCardPayload(state, cardId, payload) {
     return !!p.pocketUid && !!findPocketByUid(state, p.pocketUid);
   }
   if (cardId === 'snowball') {
-    return typeof p.dirX === 'number' && typeof p.dirY === 'number' && Math.hypot(p.dirX, p.dirY) >= 1;
+    return Number.isFinite(p.dirX) && Number.isFinite(p.dirY) && Math.hypot(p.dirX, p.dirY) >= 1;
   }
   if (cardId === 'paint_bomb') {
-    return typeof p.x === 'number' && typeof p.y === 'number';
+    return Number.isFinite(p.x) && Number.isFinite(p.y);
   }
   if (cardId === 'star_laser') {
-    return typeof p.x1 === 'number' && typeof p.y1 === 'number' && typeof p.x2 === 'number' && typeof p.y2 === 'number';
+    return Number.isFinite(p.x1) && Number.isFinite(p.y1) && Number.isFinite(p.x2) && Number.isFinite(p.y2);
   }
   return true;
 }
@@ -853,22 +860,31 @@ export function launchShot(state, events, side, payload) {
   const cue = getCueBall(state);
   if (!cue || cue.pocketed) return { ok: false, error: '白球不在台面' };
 
-  const angle = typeof payload.angle === 'number'
+  const angle = Number.isFinite(payload.angle)
     ? payload.angle
-    : Math.atan2(payload.dirY || 0, payload.dirX || 1);
+    : (Number.isFinite(payload.dirX) && Number.isFinite(payload.dirY)
+        ? Math.atan2(payload.dirY, payload.dirX)
+        : NaN);
+  if (!Number.isFinite(angle)) {
+    return { ok: false, error: '无效出杆角度' };
+  }
   const ux = Math.cos(angle);
   const uy = Math.sin(angle);
-  const clampedPower = Math.max(0.03, Math.min(1, Number(payload.power) || 0.5));
+  const rawPower = Number(payload.power);
+  const clampedPower = Math.max(0.03, Math.min(1, Number.isFinite(rawPower) ? rawPower : 0.5));
 
   // Clamp QQ Billiards 2D Spin & Elevation (zero Z-axis jump!)
-  let spinX = Math.max(-1, Math.min(1, Number(payload.spinX) || 0));
-  let spinY = Math.max(-1, Math.min(1, Number(payload.spinY) || 0));
+  const rawSpinX = Number(payload.spinX);
+  const rawSpinY = Number(payload.spinY);
+  let spinX = Math.max(-1, Math.min(1, Number.isFinite(rawSpinX) ? rawSpinX : 0));
+  let spinY = Math.max(-1, Math.min(1, Number.isFinite(rawSpinY) ? rawSpinY : 0));
   const spinMag = Math.hypot(spinX, spinY);
   if (spinMag > 1) {
     spinX /= spinMag;
     spinY /= spinMag;
   }
-  const elevationDeg = Math.max(0, Math.min(CONST.SPIN.MAX_ELEVATION_DEG, Number(payload.elevation) || 0));
+  const rawElev = Number(payload.elevation);
+  const elevationDeg = Math.max(0, Math.min(CONST.SPIN.MAX_ELEVATION_DEG, Number.isFinite(rawElev) ? rawElev : 0));
   const elevRad = (elevationDeg * Math.PI) / 180;
 
   const S = CONST.SPIN;
@@ -1250,6 +1266,9 @@ export function applyCommand(state, cmd) {
   switch (cmd.type) {
     case 'place_cue': {
       if (state.phase !== 'placing') return { ok: false, error: '当前非自由球摆放阶段', events };
+      if (!Number.isFinite(cmd.x) || !Number.isFinite(cmd.y)) {
+        return { ok: false, error: '无效白球坐标', events };
+      }
       if (!isLegalCueSpot(state, cmd.x, cmd.y, state.kitchenOnlyPlacement)) {
         return {
           ok: false,
@@ -1300,6 +1319,20 @@ export function applyCommand(state, cmd) {
     default:
       return { ok: false, error: `未知指令: ${cmd.type}`, events };
   }
+}
+
+export function forfeitGame(state, events, loserSide, reason = '') {
+  if (!state || state.phase === 'gameover') return { ok: false, error: '对局已结束', events };
+  const loser = loserSide === 'p2' ? 'p2' : 'p1';
+  const winner = getOpponent(loser);
+  const finalReason = reason || `${sideLabel(state, loser)}认输，${sideLabel(state, winner)}获胜！`;
+  state.winner = winner;
+  state.winReason = finalReason;
+  state.phase = 'gameover';
+  state.shotsRemaining = 0;
+  addLog(state, events, 'win', `🏆 ${finalReason}`);
+  emit(events, { type: 'game_over', winner, reason: finalReason });
+  return { ok: true, winner, reason: finalReason, events };
 }
 
 export function stepSimulationTick(state) {

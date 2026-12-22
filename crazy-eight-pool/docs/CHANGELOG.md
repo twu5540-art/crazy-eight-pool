@@ -4,6 +4,29 @@
 
 ---
 
+## M2 — Node.js + WebSocket 单点权威好友开房 1v1 联机版
+
+### 联机服务端与同步架构（`src/server/`、`src/client/net/ws-transport.js`）
+- **单端口权威服务（`src/server/index.js`、`room-manager.js`、`protocol.js`）**：
+  - 单端口同时托管生产前端 `dist/`、`/ws` WebSocket 联机服务与 `/health` 健康探活，内置 25 秒 RFC6455 心跳保活（适配 Cloudflare Quick Tunnel / Render / Fly.io）。
+  - 6 位防混淆房间码（剔除 `0/O/1/I`）与 `?room=XXXXXX` 一键邀请链接（支持直接粘贴完整链接自动提取房间码）。
+  - 服务端 60Hz 懒启动确定性物理循环（空闲房间 0% CPU），正常行进按 **25Hz** 推送含 3D 角速度 `(wx, wy, wz)` 的紧凑物理帧，客户端通过 **50ms 插值缓冲 + 单帧 `>90px` 传送防拉扯 Snap** 实现 60–144 FPS 丝滑 3D 滚球同步。
+  - **服务端驱动的双端 Hit-Stop 时停同步**：共享 `HITSTOP_DURATIONS` / `computeHitstopSeconds`，出牌/暗谋/黑 8 护盾/金球触发时服务端立即推送精确冻结帧全量状态并挂起对应 60Hz 时停 Tick，双端零瞬移同步演出且永不因单方切后台卡死。
+  - **严格视角隔离与隐私脱敏**：所有广播快照逐座经 `redactStateForViewer` 脱敏，双方绝不拿到对手手牌、暗谋真身与盲盒身份。
+  - **12Hz 实时好友观瞄 + 快捷互动表情**：节流转发对手实时球杆角度、锁线状态与拉杆蓄力；内置 5 个快捷互动气泡（服务端 1.4s 冷却防刷屏）。
+  - **断线重连保活 & 交替先手再来一局**：会话凭证按标签页存 `sessionStorage`（兼容同浏览器双开自测 + `F5` 秒重连恢复完整手牌与局态）；对局中断线保留 **120 秒** 重连窗口（绝不用 AI 代打），满 **30 秒** 解锁在线方手动「判定对手逃跑获胜」；终局双方确认「再来一局（Rematch）」后自动 **交替开球先手**。
+
+### 引擎加固与隐藏 Bug 修复（`src/engine/`、`src/client/main.js`、`vite.config.js`）
+- **修复盲盒赌局联机脱敏误判赛点**：在 `redactStateForViewer` 新增公开聚合字段 `remainingOwnCount` 与 `eightBallPocketed`（不泄露任何单球真身），`isMatchPoint` / `getCardPlayBlockReason` 兼容读取，避免联机盲盒期间误把双方判成黑 8 赛点并错锁卡牌。
+- **彻底移除 `main.js` 对 `latestRaw` 的隐式依赖**：全部 UI 校验与操作判定统一基于脱敏后的 `latestView`。
+- **引擎网络输入防线与扩展**：`engine.js` 新增 `Number.isFinite` 坐标/角度校验、`createGame` 可选 `startingSide`（用于交替开球）以及 `forfeitGame` 统一认输/判负入口；`vite.config.js` 代理目标由 `localhost` 修正为 `127.0.0.1` 防 Windows IPv4/IPv6 解析错配。
+
+### 部署配置与自动化测试（`deploy/`、`tests/server.test.js`）
+- 新增免费联机指南与云部署配置：`deploy/ONLINE_GUIDE.md`（本机一键启服 + Cloudflare Quick Tunnel 零成本公网开黑）、`deploy/render.yaml`、`deploy/Dockerfile`、`deploy/fly.toml`。
+- 新增双客户端端到端联机集成测试 `tests/server.test.js`（4 大集成场景全绿），引擎单测扩展至 **14/14** 全绿。
+
+---
+
 ## M1.7 — 财神金球渲染崩溃根治 & 胆小黑 8 残局防拖时间
 
 ### 机制与平衡改动
