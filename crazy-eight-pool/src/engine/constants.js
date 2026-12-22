@@ -34,20 +34,20 @@ export const CONST = {
   FRICTION_MUL: 0.9885,
   FRICTION_LIN: 0.020,
 
-  // 2D Spin & Massé (QQ Billiards style — unmistakable English, Follow/Draw & Banana Massé)
+  // Han (2005) 3D Rigid-Body Sliding/Rolling Spin & Massé (strict Right-Handed X=right, Y=up, Z=out)
   SPIN: {
-    FOLLOW_STRENGTH: 0.44,        // Follow/Draw total conserved velocity ratio vs initial speed
-    FOLLOW_PREHIT_DECAY: 0.993,   // Gentle decay before hitting first ball
-    FOLLOW_TRANSFER_RATE: 0.17,   // Fraction of remaining follow/draw spin converted per tick (exact sum = 1.0)
-    SIDE_CUSHION_FACTOR: 1.08,    // Bold 35-48° sidespin tangential kick on cushion contact!
-    SIDE_DECAY: 0.988,            // Per-frame sidespin decay
-    SIDE_CUSHION_LOSS: 0.58,      // Sidespin retention after hitting cushion
-    SIDE_FLAT_SWERVE: 0.028,      // Subtle swerve at 0° elevation with full English
+    SLIDE_FRICTION_A: 0.24,       // Sliding cloth friction accel (px/tick^2) — grips draw/follow/massé cleanly
+    ROLL_EPS: 0.14,               // Slip velocity threshold to lock into pure rolling
+    TIP_FOLLOW_GAIN: 2.8,         // High-spin overspin multiplier (spinY > 0 -> crisp follow-through)
+    TIP_DRAW_GAIN: 3.0,           // Low-spin backspin multiplier (spinY < 0 -> snappy draw-back)
+    TIP_MASSE_GAIN: 3.1,          // Elevated massé roll-spin multiplier (Right English -> curves RIGHT!)
+    TIP_FLAT_SWERVE: 0.08,        // Subtle swerve at 0° elevation with extreme English
+    TIP_SIDE_GAIN: 2.2,           // Z-axis sidespin multiplier for bold cushion English
+    SIDE_CUSHION_FACTOR: 0.24,    // Rail tangential friction factor (~32-40° crisp bold cushion English!)
+    SIDE_DECAY: 0.988,            // Per-tick Z-axis sidespin decay
+    SIDE_CUSHION_LOSS: 0.55,      // Sidespin retention after hitting cushion
     MAX_ELEVATION_DEG: 70,        // Max cue elevation for Massé curve shots
-    ELEVATION_SPEED_FLOOR: 0.38,  // Minimum horizontal speed multiplier at max elevation
-    MASSE_CURVE_ACCEL: 0.25,      // Dramatic controllable banana curve around obstacle balls!
-    MASSE_DECAY: 0.958,           // Per-frame massé curve decay
-    MASSE_COLLISION_LOSS: 0.22,   // Massé curve retained after striking ball/rail
+    ELEVATION_SPEED_FLOOR: 0.36,  // Minimum horizontal speed multiplier at max elevation
   },
 
   // Deck, mana, secrets, overheat

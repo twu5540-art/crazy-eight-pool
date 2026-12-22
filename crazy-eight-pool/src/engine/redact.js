@@ -71,7 +71,9 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       pocketed: b.pocketed,
       masked: false,
       overpassRide: b.overpassRide ? { ...b.overpassRide } : null,
-      spinSide: b.spinSide || 0,
+      wx: b.wx || 0,
+      wy: b.wy || 0,
+      wz: b.wz || 0,
     };
   });
 

@@ -38,12 +38,9 @@ export function clampBallSpeed(ball) {
 }
 
 export function clearCueSpin(ball) {
-  ball.spinFollowVx = 0;
-  ball.spinFollowVy = 0;
-  ball.spinSide = 0;
-  ball.masseAx = 0;
-  ball.masseAy = 0;
-  ball.massePower = 0;
+  ball.wx = 0;
+  ball.wy = 0;
+  ball.wz = 0;
 }
 
 export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
@@ -382,12 +379,9 @@ export function spawnExtraColoredBalls(state, events, faction, count, prefX = CO
       immunePocketUid: null,
       immuneTimer: 0,
       timidFleeTimer: 0,
-      spinFollowVx: 0,
-      spinFollowVy: 0,
-      spinSide: 0,
-      masseAx: 0,
-      masseAy: 0,
-      massePower: 0,
+      wx: 0,
+      wy: 0,
+      wz: 0,
     };
     state.balls.push(newBall);
     emit(events, { type: 'ball_spawned', x: spot.x, y: spot.y, color, ballId: newBall.id });

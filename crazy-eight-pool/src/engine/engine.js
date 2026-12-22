@@ -95,12 +95,9 @@ function makeBallBase(props) {
     immunePocketUid: null,
     immuneTimer: 0,
     timidFleeTimer: 0,
-    spinFollowVx: 0,
-    spinFollowVy: 0,
-    spinSide: 0,
-    masseAx: 0,
-    masseAy: 0,
-    massePower: 0,
+    wx: 0,
+    wy: 0,
+    wz: 0,
     ...props,
   };
 }
@@ -871,8 +868,9 @@ export function launchShot(state, events, side, payload) {
   const elevRad = (elevationDeg * Math.PI) / 180;
 
   const S = CONST.SPIN;
+  const strikeSpeed = CONST.MIN_SHOT_POWER + clampedPower * (CONST.MAX_SHOT_POWER - CONST.MIN_SHOT_POWER);
   const horizScale = Math.max(S.ELEVATION_SPEED_FLOOR, Math.cos(elevRad));
-  const speed = (CONST.MIN_SHOT_POWER + clampedPower * (CONST.MAX_SHOT_POWER - CONST.MIN_SHOT_POWER)) * horizScale;
+  const speed = strikeSpeed * horizScale;
 
   const isBreakShot = state.totalShots === 0;
   state.shotsRemaining--;
@@ -920,21 +918,30 @@ export function launchShot(state, events, side, payload) {
   cue.vx = ux * speed;
   cue.vy = uy * speed;
 
-  // Initialize bold 2D Follow/Draw + Sidespin + Massé Curve
-  cue.spinFollowVx = ux * speed * spinY * S.FOLLOW_STRENGTH;
-  cue.spinFollowVy = uy * speed * spinY * S.FOLLOW_STRENGTH;
-  cue.spinSide = spinX * Math.min(1.55, 0.55 + speed / 14);
+  // Strict Right-Handed Han (2005) Cue-Strike 3D Angular Velocity (X=right, Y=-y screen-up, Z=out):
+  // Forward unit vector f = (ux, -uy); Left unit vector l = (-fy, fx) = (uy, ux)
+  const fx = ux;
+  const fy = -uy;
+  const lx = -fy;
+  const ly = fx;
+  const R = cue.r;
 
-  // Left-hand unit normal in canvas coords (+y down): (uy, -ux).
-  // Hitting RIGHT side (spinX > 0) curves LEFT; hitting LEFT side (spinX < 0) curves RIGHT!
-  const leftNx = uy;
-  const leftNy = -ux;
-  const masseSin = Math.sin(elevRad);
-  const curveStrength =
-    spinX * (masseSin * S.MASSE_CURVE_ACCEL + S.SIDE_FLAT_SWERVE) * Math.min(1.3, 0.65 + clampedPower * 0.65);
-  cue.masseAx = leftNx * curveStrength;
-  cue.masseAy = leftNy * curveStrength;
-  cue.massePower = Math.abs(curveStrength) > 0.001 ? 1.0 : 0;
+  // 1) Follow / Draw spin around left-axis l:
+  //    Pure roll is omega_l = +speed/R. High spin > +speed/R follows forward; low spin < 0 draws back!
+  const followFactor = spinY >= 0 ? spinY * S.TIP_FOLLOW_GAIN : spinY * S.TIP_DRAW_GAIN;
+  const omegaL = (speed / R) * followFactor;
+
+  // 2) Massé roll spin around forward-axis f:
+  //    Right English (spinX > 0) + Elevation -> positive omegaF -> cloth pushes ball RIGHT!
+  //    Left English (spinX < 0) + Elevation -> negative omegaF -> cloth pushes ball LEFT!
+  const omegaF =
+    spinX * (Math.sin(elevRad) * S.TIP_MASSE_GAIN + S.TIP_FLAT_SWERVE) * (strikeSpeed / R);
+
+  cue.wx = lx * omegaL + fx * omegaF;
+  cue.wy = ly * omegaL + fy * omegaF;
+
+  // 3) Z-axis Sidespin English (wz > 0 = CCW viewed from above = right English kicks right on top rail!)
+  cue.wz = spinX * Math.cos(elevRad) * S.TIP_SIDE_GAIN * (strikeSpeed / R);
 
   state.ballInHand = false;
   state.kitchenOnlyPlacement = false;

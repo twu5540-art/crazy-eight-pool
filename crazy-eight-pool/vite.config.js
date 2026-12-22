@@ -16,7 +16,15 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    strictPort: false,
+    strictPort: true,
+    fs: {
+      allow: [resolve(__dirname)],
+    },
+    watch: {
+      // Reliable Windows NTFS file watching across both src/client and src/engine
+      usePolling: true,
+      interval: 250,
+    },
     proxy: {
       '/ws': {
         target: 'ws://localhost:3000',

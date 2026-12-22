@@ -520,48 +520,51 @@ export function stepPhysicsTick(state, events) {
   let clackEmittedThisTick = false;
   let railEmittedThisTick = false;
 
-  // 0. 2D Cue Spin (Follow/Draw + Elevated Massé Curve) applied smoothly per fixed tick
-  if (state.simMode === 'shot' && cueBall && !cueBall.pocketed && !cueBall.overpassRide) {
-    const S = CONST.SPIN;
-    const hasHit = tracker.firstHitBall !== null;
+  // 0. Strict Right-Handed Han (2005) 3D Rigid-Body Sliding / Rolling Spin Step for ALL Balls!
+  //    Right-Handed Frame: X = x, Y = -y (screen-up), Z = up out of table.
+  //    Cloth contact slip: v_c = (Vx - R*wy, Vy + R*wx).
+  //    Solid sphere inertia torque: dwx = +(5/2R)*ay, dwy = -(5/2R)*ax.
+  const S = CONST.SPIN;
+  for (const b of balls) {
+    if (b.pocketed || b.overpassRide) continue;
+    if (isLaserSim && (b.type === 'eight' || b.type === 'cue' || b.type === 'gold_ball')) continue;
 
-    // 0a. Follow / Draw (Topspin / Backspin — exact momentum-conserving transfer!)
-    const followMag = Math.hypot(cueBall.spinFollowVx || 0, cueBall.spinFollowVy || 0);
-    if (followMag > 0.04) {
-      if (hasHit) {
-        const dvx = cueBall.spinFollowVx * S.FOLLOW_TRANSFER_RATE;
-        const dvy = cueBall.spinFollowVy * S.FOLLOW_TRANSFER_RATE;
-        cueBall.vx += dvx;
-        cueBall.vy += dvy;
-        cueBall.spinFollowVx -= dvx;
-        cueBall.spinFollowVy -= dvy;
-        clampBallSpeed(cueBall);
-      } else {
-        // Pre-impact: spin gently bleeds with sliding distance
-        cueBall.spinFollowVx *= S.FOLLOW_PREHIT_DECAY;
-        cueBall.spinFollowVy *= S.FOLLOW_PREHIT_DECAY;
-      }
-    } else {
-      cueBall.spinFollowVx = 0;
-      cueBall.spinFollowVy = 0;
+    const R = b.r || CONST.BALL_R;
+    let Vx = b.vx;
+    let Vy = -b.vy;
+    let wx = b.wx || 0;
+    let wy = b.wy || 0;
+    let wz = b.wz || 0;
+
+    const vcx = Vx - R * wy;
+    const vcy = Vy + R * wx;
+    const vcMag = Math.hypot(vcx, vcy);
+
+    if (vcMag > S.ROLL_EPS) {
+      // Sliding state: friction opposes cloth contact slip velocity v_c!
+      // Clamped to (2/7)*vcMag so exact pure-rolling lock occurs with zero oscillation!
+      const aMag = Math.min(S.SLIDE_FRICTION_A, (2 / 7) * vcMag);
+      const ax = -(vcx / vcMag) * aMag;
+      const ay = -(vcy / vcMag) * aMag;
+      Vx += ax;
+      Vy += ay;
+      wx += (2.5 / R) * ay;
+      wy -= (2.5 / R) * ax;
+    } else if (Math.hypot(Vx, Vy) > CONST.MIN_STOP_SPEED) {
+      // Pure rolling state: angular velocity strictly matches rolling velocity for crisp 3D ball visuals!
+      wx = -Vy / R;
+      wy = Vx / R;
     }
 
-    // 0b. Massé Curve (Elevation + Sidespin lateral curve) + subtle flat swerve
-    if ((cueBall.massePower || 0) > 0.015) {
-      cueBall.vx += cueBall.masseAx * cueBall.massePower;
-      cueBall.vy += cueBall.masseAy * cueBall.massePower;
-      cueBall.massePower *= S.MASSE_DECAY;
-      clampBallSpeed(cueBall);
-    } else {
-      cueBall.massePower = 0;
-    }
+    // Z-axis sidespin decay
+    wz = Math.abs(wz) > 0.004 ? wz * S.SIDE_DECAY : 0;
 
-    // 0c. Sidespin natural decay
-    if (Math.abs(cueBall.spinSide || 0) > 0.01) {
-      cueBall.spinSide *= S.SIDE_DECAY;
-    } else {
-      cueBall.spinSide = 0;
-    }
+    b.vx = Vx;
+    b.vy = -Vy;
+    b.wx = wx;
+    b.wy = wy;
+    b.wz = wz;
+    clampBallSpeed(b);
   }
 
   for (let step = 0; step < substeps; step++) {
@@ -802,26 +805,23 @@ export function stepPhysicsTick(state, events) {
       }
 
       if (bounced) {
-        // Apply bold sidespin cushion English: tangent vector = (ny, -nx)
-        if (b.type === 'cue' && Math.abs(b.spinSide || 0) > 0.02) {
-          const S = CONST.SPIN;
+        // Strict Right-Handed Sidespin Cushion English:
+        // Inward rail normal in RH coords: Nx = railNx, Ny = -railNy.
+        // Tangential friction kick in RH coords: (-Ny * R * wz, +Nx * R * wz)
+        // Mapped back to Canvas (vx = dVx, vy = -dVy): (railNy * R * wz, -railNx * R * wz)!
+        if (Math.abs(b.wz || 0) > 0.01) {
           const nl = Math.hypot(railNx, railNy) || 1;
-          const uxN = railNx / nl;
-          const uyN = railNy / nl;
-          const tx = uyN;
-          const ty = -uxN;
-          const speed = Math.hypot(b.vx, b.vy);
-          const kick = b.spinSide * Math.max(5.5, speed * 0.68) * S.SIDE_CUSHION_FACTOR;
-          b.vx += tx * kick;
-          b.vy += ty * kick;
-          b.spinSide *= S.SIDE_CUSHION_LOSS;
+          const nxC = railNx / nl;
+          const nyC = railNy / nl;
+          const surfaceSpeed = b.wz * (b.r || CONST.BALL_R);
+          const kick = surfaceSpeed * CONST.SPIN.SIDE_CUSHION_FACTOR;
+          b.vx += nyC * kick;
+          b.vy += -nxC * kick;
+          b.wz *= CONST.SPIN.SIDE_CUSHION_LOSS;
         }
-        if (b.type === 'cue') {
-          // Cushion eats most of remaining massé curve & half of pre-hit follow spin
-          b.massePower = (b.massePower || 0) * CONST.SPIN.MASSE_COLLISION_LOSS;
-          b.spinFollowVx = (b.spinFollowVx || 0) * 0.5;
-          b.spinFollowVy = (b.spinFollowVy || 0) * 0.5;
-        }
+        // Cushion impact partially dampens pre-existing horizontal roll spin
+        b.wx = (b.wx || 0) * 0.65;
+        b.wy = (b.wy || 0) * 0.65;
         clampBallSpeed(b);
         if (!railEmittedThisTick) {
           railEmittedThisTick = true;
@@ -885,8 +885,7 @@ export function stepPhysicsTick(state, events) {
                 if (a === cue) b = swapped;
               }
               tracker.firstHitBall = obj;
-              // Impact dampens massé curve rapidly (follow/draw spin stays for felt pull!)
-              cue.massePower = (cue.massePower || 0) * CONST.SPIN.MASSE_COLLISION_LOSS;
+              // Real Han (2005): cue ball retains (wx, wy, wz) across elastic hit, naturally producing stun/follow/draw!
             }
 
             const pA = cue && obj ? cue : a;
@@ -955,25 +954,21 @@ export function stepPhysicsTick(state, events) {
     if (b.overpassRide) { anyMoving = true; continue; }
     if (isLaserSim && (b.type === 'eight' || b.type === 'cue' || b.type === 'gold_ball')) continue;
 
-    // Keep cue ball alive while post-hit follow/draw spin OR strong massé curve is still active!
-    const activeFollowSpin =
-      b.type === 'cue' &&
-      tracker.firstHitBall !== null &&
-      Math.hypot(b.spinFollowVx || 0, b.spinFollowVy || 0) > 0.3 &&
-      tracker.simElapsed < 9.0;
-    const activeMasse =
-      b.type === 'cue' &&
-      (b.massePower || 0) > 0.06 &&
-      Math.hypot(b.masseAx || 0, b.masseAy || 0) > 0.05 &&
-      tracker.simElapsed < 6.0;
+    // Keep ball alive while strong cloth-slip spin is still pulling it (e.g., hard draw or massé)!
+    const R = b.r || CONST.BALL_R;
+    const slipSpeed = Math.hypot(b.vx - R * (b.wy || 0), -b.vy + R * (b.wx || 0));
+    const activeSpinPull = slipSpeed > S.ROLL_EPS * 1.5 && tracker.simElapsed < 9.0;
 
     const sp = Math.hypot(b.vx, b.vy);
-    if (sp === 0 && !activeFollowSpin && !activeMasse) continue;
+    if (sp === 0 && !activeSpinPull) continue;
 
-    const mul = CONST.FRICTION_MUL * overtimeBrake;
-    const newSp = Math.max(0, sp * mul - CONST.FRICTION_LIN);
+    // Only apply pure rolling resistance when already rolling (sliding uses Han-2005 SLIDE_FRICTION_A!)
+    const isRolling = slipSpeed <= S.ROLL_EPS * 1.2;
+    const mul = (isRolling ? CONST.FRICTION_MUL : 0.996) * overtimeBrake;
+    const lin = isRolling ? CONST.FRICTION_LIN : 0.004;
+    const newSp = Math.max(0, sp * mul - lin);
 
-    if ((newSp < CONST.MIN_STOP_SPEED && !activeFollowSpin && !activeMasse) || tracker.simElapsed > 13.0) {
+    if ((newSp < CONST.MIN_STOP_SPEED && !activeSpinPull) || tracker.simElapsed > 13.0) {
       let pulledByBH = false;
       if (state.blackHolePartyTurn && !isLaserSim && tracker.simElapsed <= 11.0) {
         for (const p of pockets) {

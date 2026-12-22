@@ -902,7 +902,7 @@ function loop(ts) {
   presentationQueue.update(dtSec);
   qqControls.update(dtSec);
   transport.tick(dtSec);
-  renderer.update(dtSec);
+  renderer.update(dtSec, latestView, presentationQueue.isSimFrozen());
 
   if (latestView) {
     renderer.render(latestView, {

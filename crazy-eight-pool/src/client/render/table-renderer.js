@@ -16,6 +16,7 @@ import {
   isLegalCircleSpot,
   isLegalCueSpot,
 } from '../../engine/helpers.js';
+import { createBall3DTracker } from './ball-3d.js';
 
 const FELT_THEMES = {
   burgundy: {
@@ -44,6 +45,7 @@ export function createTableRenderer(canvas) {
   let animTime = 0;
   let screenShake = 0;
   const vfxList = [];
+  const ball3D = createBall3DTracker();
 
   function drawRoundedRect(x, y, w, h, r) {
     ctx.beginPath();
@@ -277,46 +279,12 @@ export function createTableRenderer(canvas) {
       ctx.stroke();
     }
 
-    // Ball body
+    // Ball body (True 3D Quaternion Rolling Surface!)
     ctx.beginPath();
     ctx.arc(bx, by, drawR, 0, Math.PI * 2);
     ctx.save();
     ctx.clip();
-
-    if (masked) {
-      const mg = ctx.createRadialGradient(bx - drawR * 0.3, by - drawR * 0.3, 2, bx, by, drawR);
-      mg.addColorStop(0, '#312e81');
-      mg.addColorStop(0.6, '#1e1b4b');
-      mg.addColorStop(1, '#09071a');
-      ctx.fillStyle = mg;
-      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
-    } else if (b.type === 'gold_ball') {
-      const gg = ctx.createRadialGradient(bx - drawR * 0.3, by - drawR * 0.3, 2, bx, by, drawR);
-      gg.addColorStop(0, '#fef9c3');
-      gg.addColorStop(0.45, '#fbbf24');
-      gg.addColorStop(1, '#b45309');
-      ctx.fillStyle = gg;
-      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
-    } else if (b.style === 'stripe') {
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
-      ctx.fillStyle = b.color;
-      ctx.fillRect(bx - drawR, by - drawR * 0.56, drawR * 2, drawR * 1.12);
-    } else if (b.style === 'cue') {
-      ctx.fillStyle = state.activeCueCard === 'cue_bowling' ? '#e2e8f0' : '#f8fafc';
-      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
-    } else {
-      ctx.fillStyle = b.color;
-      ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
-    }
-
-    // 3D glossy specular shading
-    const shade = ctx.createRadialGradient(bx - drawR * 0.34, by - drawR * 0.34, drawR * 0.08, bx, by, drawR * 1.08);
-    shade.addColorStop(0, 'rgba(255,255,255,0.56)');
-    shade.addColorStop(0.4, 'rgba(255,255,255,0.06)');
-    shade.addColorStop(1, 'rgba(0,0,0,0.48)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
+    ball3D.draw3DBallSurface(ctx, state, b, bx, by, drawR, animTime, masked, timid);
     ctx.restore();
 
     // Rim
@@ -334,19 +302,13 @@ export function createTableRenderer(canvas) {
             : 'rgba(0,0,0,0.4)';
     ctx.stroke();
 
-    // Markings
+    // Non-rolling overlays (Blind Box '?' and Timid Black 8 face stay readable upright!)
     if (masked) {
       ctx.fillStyle = '#f5d0fe';
       ctx.font = '900 13px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('?', bx, by + 1);
-    } else if (b.type === 'gold_ball') {
-      ctx.fillStyle = '#451a03';
-      ctx.font = '900 12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('¥', bx, by + 0.5);
     } else if (timid) {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(bx - 4, by - 2.5, 3, 0, Math.PI * 2); ctx.fill();
@@ -360,28 +322,6 @@ export function createTableRenderer(canvas) {
       ctx.beginPath(); ctx.arc(bx, by + 4.2, 2.8, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath(); ctx.arc(bx + drawR - 1, by - drawR + 3, 2.4, 0, Math.PI * 2); ctx.fill();
-    } else if (b.type === 'object' || b.type === 'eight') {
-      ctx.beginPath();
-      ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.font = '900 8.5px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(b.isExtra ? '★' : String(b.num), bx, by + 0.5);
-    } else if (b.type === 'cue') {
-      if (state.activeCueCard === 'cue_bowling') {
-        ctx.fillStyle = '#334155';
-        ctx.beginPath(); ctx.arc(bx - 6, by - 6, 3.2, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(bx + 4, by - 7, 3.2, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(bx - 1, by + 4, 3.6, 0, Math.PI * 2); ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(bx + 3, by - 3, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = state.activeCueCard === 'cue_shovel' ? '#f59e0b' : '#2563eb';
-        ctx.fill();
-      }
     }
 
     ctx.restore();
@@ -741,10 +681,14 @@ export function createTableRenderer(canvas) {
     clearVFX() {
       vfxList.length = 0;
       screenShake = 0;
+      ball3D.reset();
     },
 
-    update(dtSec) {
+    update(dtSec, state, frozen = false) {
       animTime += dtSec;
+      if (!frozen && state) {
+        ball3D.update(state, dtSec);
+      }
       if (screenShake > 0) screenShake = Math.max(0, screenShake - dtSec * 36);
       for (let i = vfxList.length - 1; i >= 0; i--) {
         const v = vfxList[i];

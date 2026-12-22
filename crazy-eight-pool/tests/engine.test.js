@@ -162,27 +162,29 @@ test('4. Bold 2D Spin Physics: Follow/Draw, Strong Sidespin Rail Kick & Dramatic
   const xRightEng = runRailSpin(0.95);
   assert.ok(xRightEng > xLeftEng + 120, `Bold English should create unmistakable rail angle separation (${xLeftEng.toFixed(1)} vs ${xRightEng.toFixed(1)})`);
 
-  // 4c. Dramatic Banana Massé Curve (measure peak lateral curve over first 45 ticks before any rail rebound!)
+  // 4c. Dramatic Banana Massé Curve (Right-Handed Han 2005):
+  //     Shooting RIGHT (angle = 0) with RIGHT English (spinX > 0) MUST curve RIGHT (larger canvas +y)!
+  //     Shooting RIGHT (angle = 0) with LEFT English (spinX < 0) MUST curve LEFT (smaller canvas -y)!
   const runMassePeak = (spinX) => {
     const { state } = createGame({ mode: 'pvp', seed: 9 });
     readyAiming(state);
     clearTableExcept(state, [0]);
     const cue = getCueBall(state);
     cue.x = 220; cue.y = 280;
-    applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.45, spinX, spinY: 0, elevation: 62 });
+    applyCommand(state, { type: 'shoot', side: 'p1', angle: 0, power: 0.52, spinX, spinY: 0, elevation: 60 });
     let minY = cue.y;
     let maxY = cue.y;
-    for (let t = 0; t < 45 && state.phase === 'simulating'; t++) {
+    for (let t = 0; t < 75 && state.phase === 'simulating'; t++) {
       stepSimulationTick(state);
       if (cue.y < minY) minY = cue.y;
       if (cue.y > maxY) maxY = cue.y;
     }
     return { minY, maxY };
   };
-  const curveLeft = runMassePeak(0.95);   // right spin -> curves UP (-y)
-  const curveRight = runMassePeak(-0.95); // left spin -> curves DOWN (+y)
-  assert.ok(curveLeft.minY < 200, `Elevated right spin must carve dramatic upward banana arc (minY=${curveLeft.minY.toFixed(1)})`);
-  assert.ok(curveRight.maxY > 360, `Elevated left spin must carve dramatic downward banana arc (maxY=${curveRight.maxY.toFixed(1)})`);
+  const curveRight = runMassePeak(0.95); // RIGHT english -> curves RIGHT (+y DOWN in canvas!)
+  const curveLeft = runMassePeak(-0.95); // LEFT english -> curves LEFT (-y UP in canvas!)
+  assert.ok(curveRight.maxY > 370, `Elevated RIGHT spin must carve dramatic RIGHT banana arc (maxY=${curveRight.maxY.toFixed(1)}, start=280)`);
+  assert.ok(curveLeft.minY < 190, `Elevated LEFT spin must carve dramatic LEFT banana arc (minY=${curveLeft.minY.toFixed(1)}, start=280)`);
 });
 
 test('5. Portal & Weld Safe Eject NEVER snipes directly toward any opposite pocket', () => {
