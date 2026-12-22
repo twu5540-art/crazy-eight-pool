@@ -223,21 +223,25 @@ test('S2. Authoritative shoot, 25Hz frames, 12Hz aim preview, emotes & unauthori
     // Immediate spam emote should be dropped by server cooldown
     c1.send({ type: 'emote', emoteId: 'troll' });
 
-    // Shoot break shot -> receive compact 25Hz frames -> settle back to aiming
+    // Shoot break shot -> receive ONE Server-Precomputed Replay Tape (`sim_replay`) with zero jitter!
     c1.send({ type: 'cmd', cmd: { type: 'shoot', angle: 0, power: 0.55, spinX: 0.3, spinY: 0.2, elevation: 0 } });
-    await c1.waitFor(m => m.type === 'state' && m.state.phase === 'simulating', 2000, 'sim start');
-    const frame = await c2.waitFor(m => m.type === 'frame', 2000, 'compact frame');
-    assert.ok(Array.isArray(frame.frame.b) && frame.frame.b.length > 0);
-    // Compact frame row must carry [id, x10, y10, wx100, wy100, wz100, flags]
-    assert.equal(frame.frame.b[0].length, 7);
+    const [rep1, rep2] = await Promise.all([
+      c1.waitFor(m => m.type === 'sim_replay', 3000, 'p1 sim_replay'),
+      c2.waitFor(m => m.type === 'sim_replay', 3000, 'p2 sim_replay'),
+    ]);
+    assert.ok(rep1.totalTicks > 10, 'Replay tape must contain simulated physics ticks');
+    assert.ok(Array.isArray(rep1.frames) && rep1.frames.length >= 2, 'Replay must include 30Hz keyframes');
+    // Keyframe 0 must carry full 7-int ball rows [id, x10, y10, wx100, wy100, wz100, flags]
+    assert.equal(rep1.frames[0].b[0].length, 7);
+    assert.equal(rep1.endState.totalShots, 1);
+    assert.equal(rep2.endState.totalShots, 1);
+    // Strict per-viewer privacy inside replay startState & endState
+    assert.equal(rep1.endState.sides.p2.hand, null, 'P1 replay endState must NEVER leak P2 hand');
+    assert.equal(rep2.endState.sides.p1.hand, null, 'P2 replay endState must NEVER leak P1 hand');
 
-    // Wait for simulation to settle naturally on server
-    const settled1 = await c1.waitFor(
-      m => m.type === 'state' && m.state.phase === 'aiming' && m.state.totalShots === 1,
-      8000,
-      'sim settle'
-    );
-    assert.equal(settled1.state.totalShots, 1);
+    // Acknowledge replay completion cleanly
+    c1.send({ type: 'replay_done', replayId: rep1.replayId });
+    c2.send({ type: 'replay_done', replayId: rep2.replayId });
     assert.equal(c2.drain(m => m.type === 'emote' && m.emoteId === 'troll').length, 0, 'Spam emote must be rate-limited');
   } finally {
     await c1.close();
@@ -246,8 +250,7 @@ test('S2. Authoritative shoot, 25Hz frames, 12Hz aim preview, emotes & unauthori
   }
 });
 
-test('S3. Server-driven Hit-Stop pauses authoritative physics ticks during card splash before simulating Snowball', async () => {
-  // Use 0.35s scaled Hit-Stop (real 1.25s * 0.28 = 350ms) so test verifies real pause quickly
+test('S3. Replay Tape bundles card splash Hit-Stop metadata, preEvents, Snowball frames & authoritative endState', async () => {
   const { app, wsUrl } = await startTestServer({ hitstopScale: 0.28 });
   const c1 = new TestWsClient(wsUrl);
   const c2 = new TestWsClient(wsUrl);
@@ -263,7 +266,7 @@ test('S3. Server-driven Hit-Stop pauses authoritative physics ticks during card 
     await c1.waitFor(m => m.type === 'state');
     await c2.waitFor(m => m.type === 'state');
 
-    // Inject snowball into P1 hand on authoritative room for deterministic Hit-Stop test
+    // Inject snowball into P1 hand on authoritative room
     const room = app.roomManager.getRoomDebug(j1.roomCode);
     room.state.phase = 'aiming';
     room.state.ballInHand = false;
@@ -271,16 +274,17 @@ test('S3. Server-driven Hit-Stop pauses authoritative physics ticks during card 
     room.state.sides.p1.mana = 10;
     room.state.sides.p1.hand = ['snowball'];
 
-    const tCast = Date.now();
     c1.send({ type: 'cmd', cmd: { type: 'play_card', handIndex: 0, payload: { dirX: 1, dirY: 0 } } });
-    const castState = await c1.waitFor(m => m.type === 'state' && m.state.simMode === 'snowball', 2000, 'snowball cast');
-    assert.ok(castState.hitstopMs >= 300, 'Server must report Hit-Stop duration for card splash');
-
-    // First moving compact frame MUST arrive AFTER the server Hit-Stop hold (~350ms)!
-    const firstFrame = await c1.waitFor(m => m.type === 'frame', 3000, 'first post-hitstop frame');
-    const elapsedMs = Date.now() - tCast;
-    assert.ok(elapsedMs >= 260, `Expected physics to pause during Hit-Stop (>=260ms), got ${elapsedMs}ms`);
-    assert.ok(firstFrame.frame.sb, 'Snowball kinematics should stream once Hit-Stop ends');
+    const [rep1, rep2] = await Promise.all([
+      c1.waitFor(m => m.type === 'sim_replay', 2000, 'p1 snowball replay'),
+      c2.waitFor(m => m.type === 'sim_replay', 2000, 'p2 snowball replay'),
+    ]);
+    assert.equal(rep1.startState.simMode, 'snowball');
+    assert.ok(rep1.hitstopMs >= 300, 'Replay must carry Hit-Stop duration for card splash');
+    assert.ok(rep1.preEvents.some(e => e.type === 'card_played' && e.cardId === 'snowball'));
+    assert.ok(rep1.frames.some(f => Array.isArray(f.sb)), 'Snowball kinematics must be recorded in replay frames');
+    assert.equal(rep1.endState.phase, 'aiming', 'Authoritative endState must already be settled');
+    assert.equal(rep2.endState.sides.p1.hand, null, 'P2 replay must keep P1 hand strictly redacted');
   } finally {
     await c1.close();
     await c2.close();

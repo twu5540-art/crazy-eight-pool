@@ -60,9 +60,14 @@ export function createWsTransport({
   let roomInfo = null;
   let stateView = null;
 
-  // 50ms interpolation buffer
-  const frameBuffer = []; // [{ clientTime, t, seq, balls: Map, sb }]
-  let clockOffsetMs = null; // smoothed (localPerf - serverPerf)
+  // Legacy live-frame fallback buffer + Server-Precomputed Replay Tape player (zero jitter!)
+  const frameBuffer = [];
+  let clockOffsetMs = null;
+  let activeReplay = null;
+
+  // Smooth opponent aim interpolation (eliminates jerky cue rotation over high-latency links!)
+  let targetPeerAim = null;
+  let smoothedPeerAim = null;
 
   // 12Hz aim throttle state
   let lastAimSentMs = 0;
@@ -112,6 +117,253 @@ export function createWsTransport({
     return serverMs + clockOffsetMs;
   }
 
+  function clearPeerAim() {
+    targetPeerAim = null;
+    smoothedPeerAim = null;
+    if (onRemoteAimPreview) onRemoteAimPreview(null);
+  }
+
+  function expandReplayFrames(rawFrames) {
+    const expanded = [];
+    const rollingBalls = new Map();
+    for (const raw of rawFrames || []) {
+      if (Array.isArray(raw.b)) {
+        for (const row of raw.b) {
+          rollingBalls.set(row[0], {
+            id: row[0],
+            x: row[1] / 10,
+            y: row[2] / 10,
+            wx: row[3] / 100,
+            wy: row[4] / 100,
+            wz: row[5] / 100,
+            overpassRide: !!(row[6] & 1),
+            masked: !!(row[6] & 2),
+          });
+        }
+      }
+      const sb = Array.isArray(raw.sb)
+        ? { active: true, x: raw.sb[0] / 10, y: raw.sb[1] / 10, r: raw.sb[2] / 10, rot: raw.sb[3] / 100 }
+        : null;
+      const pc = Array.isArray(raw.pc)
+        ? raw.pc.map(r => ({ id: r[0], x: r[1] / 10, y: r[2] / 10, r: r[3] / 10 }))
+        : [];
+      const gw = Array.isArray(raw.gw)
+        ? { active: true, x: raw.gw[0] / 10, y: raw.gw[1] / 10, timeLeft: raw.gw[2] / 100, maxTime: raw.gw[3] / 100 }
+        : null;
+      expanded.push({
+        k: raw.k,
+        balls: new Map(rollingBalls),
+        sb,
+        pc,
+        gw,
+        tq: !!raw.tq,
+      });
+    }
+    return expanded;
+  }
+
+  function applyBoardPatch(patch) {
+    if (!stateView || !patch) return;
+    stateView.balls = patch.balls;
+    stateView.moleHoles = patch.moleHoles;
+    stateView.overpasses = patch.overpasses;
+    stateView.portals = patch.portals;
+    stateView.bumpers = patch.bumpers;
+    stateView.snowball = patch.snowball;
+    stateView.phantomCues = patch.phantomCues;
+    stateView.gravityWell = patch.gravityWell;
+    stateView.tableQuake = patch.tableQuake;
+    stateView.activeCueCard = patch.activeCueCard;
+    stateView.blackHolePartyTurn = patch.blackHolePartyTurn;
+    stateView.iceTableTurn = patch.iceTableTurn;
+    stateView.superBounceTurn = patch.superBounceTurn;
+    stateView.shrink = patch.shrink;
+    stateView.timidEight = patch.timidEight;
+    stateView.bloatDebuff = patch.bloatDebuff;
+    stateView.blindBox = patch.blindBox;
+    if (patch.sides) {
+      if (patch.sides.p1 && stateView.sides.p1) Object.assign(stateView.sides.p1, patch.sides.p1);
+      if (patch.sides.p2 && stateView.sides.p2) Object.assign(stateView.sides.p2, patch.sides.p2);
+    }
+  }
+
+  function finishActiveReplay(opts = {}) {
+    if (!activeReplay) return;
+    const { sendAck = true } = opts;
+    const finished = activeReplay;
+    activeReplay = null;
+
+    if (finished.endState) {
+      const endView = finished.endState;
+      if (session) endView.localSide = session.side;
+      stateView = endView;
+      if (onState) onState(stateView, null);
+    }
+    if (sendAck && ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'replay_done', replayId: finished.replayId }));
+    }
+  }
+
+  function interpolateReplayAtTick(replay, tick) {
+    const frames = replay.frames;
+    if (!stateView || !frames || frames.length === 0) return;
+
+    while (replay.frameCursor + 1 < frames.length && frames[replay.frameCursor + 1].k <= tick) {
+      replay.frameCursor++;
+    }
+    const fA = frames[replay.frameCursor];
+    const fB = replay.frameCursor + 1 < frames.length ? frames[replay.frameCursor + 1] : null;
+
+    if (!fB || fB.k <= fA.k || tick <= fA.k) {
+      applySingleFrameToView(fA);
+      if (stateView.tableQuake) stateView.tableQuake.active = !!fA.tq;
+      return;
+    }
+
+    const alpha = Math.max(0, Math.min(1, (tick - fA.k) / (fB.k - fA.k)));
+    for (const ball of stateView.balls) {
+      if (ball.pocketed) continue;
+      const a = fA.balls.get(ball.id);
+      const b = fB.balls.get(ball.id);
+      if (a && b) {
+        const jump = Math.hypot(b.x - a.x, b.y - a.y);
+        if (jump > SNAP_JUMP_DIST) {
+          ball.x = b.x;
+          ball.y = b.y;
+        } else {
+          ball.x = a.x + (b.x - a.x) * alpha;
+          ball.y = a.y + (b.y - a.y) * alpha;
+        }
+        ball.wx = a.wx + (b.wx - a.wx) * alpha;
+        ball.wy = a.wy + (b.wy - a.wy) * alpha;
+        ball.wz = a.wz + (b.wz - a.wz) * alpha;
+        ball.overpassRide = b.overpassRide ? (ball.overpassRide || { active: true }) : null;
+      } else if (b) {
+        ball.x = b.x; ball.y = b.y;
+        ball.wx = b.wx; ball.wy = b.wy; ball.wz = b.wz;
+        ball.overpassRide = b.overpassRide ? (ball.overpassRide || { active: true }) : null;
+      } else if (a) {
+        ball.x = a.x; ball.y = a.y;
+        ball.wx = a.wx; ball.wy = a.wy; ball.wz = a.wz;
+      }
+    }
+
+    if (fA.sb && fB.sb) {
+      stateView.snowball = {
+        active: true,
+        x: fA.sb.x + (fB.sb.x - fA.sb.x) * alpha,
+        y: fA.sb.y + (fB.sb.y - fA.sb.y) * alpha,
+        r: fA.sb.r + (fB.sb.r - fA.sb.r) * alpha,
+        rot: fA.sb.rot + (fB.sb.rot - fA.sb.rot) * alpha,
+      };
+    } else if (fB.sb || fA.sb) {
+      stateView.snowball = fB.sb || fA.sb;
+    } else {
+      stateView.snowball = null;
+    }
+
+    if (fB.pc && fB.pc.length > 0) {
+      const aMap = new Map((fA.pc || []).map(p => [p.id, p]));
+      stateView.phantomCues = fB.pc.map((bp) => {
+        const ap = aMap.get(bp.id);
+        if (!ap) return { ...bp };
+        return { id: bp.id, x: ap.x + (bp.x - ap.x) * alpha, y: ap.y + (bp.y - ap.y) * alpha, r: bp.r };
+      });
+    } else if (fA.pc && fA.pc.length > 0 && alpha < 0.5) {
+      stateView.phantomCues = fA.pc.map(p => ({ ...p }));
+    } else {
+      stateView.phantomCues = [];
+    }
+
+    if (fA.gw && fB.gw) {
+      stateView.gravityWell = {
+        active: true,
+        x: fB.gw.x,
+        y: fB.gw.y,
+        timeLeft: fA.gw.timeLeft + (fB.gw.timeLeft - fA.gw.timeLeft) * alpha,
+        maxTime: fB.gw.maxTime,
+      };
+    } else if (fB.gw || fA.gw) {
+      stateView.gravityWell = fB.gw || fA.gw;
+    } else {
+      stateView.gravityWell = null;
+    }
+
+    if (stateView.tableQuake) {
+      stateView.tableQuake.active = !!fB.tq;
+    }
+  }
+
+  function stepActiveReplay(dtSec) {
+    if (!activeReplay || !stateView) return;
+    if (presentationQueue && presentationQueue.isSimFrozen()) {
+      return;
+    }
+
+    const r = activeReplay;
+    const targetTick = Math.min(r.totalTicks, r.playbackTick + dtSec * 60);
+
+    // Step chronologically through any patches & timeline events up to targetTick,
+    // pausing immediately on exact tick if an event triggers a Hit-Stop freeze!
+    while (true) {
+      const nextPatch = r.nextPatchIdx < r.patches.length ? r.patches[r.nextPatchIdx] : null;
+      const nextEv = r.nextEventIdx < r.timelineEvents.length ? r.timelineEvents[r.nextEventIdx] : null;
+      const pTick = nextPatch ? nextPatch.k : Infinity;
+      const eTick = nextEv ? nextEv.k : Infinity;
+      const soonest = Math.min(pTick, eTick);
+
+      if (soonest > targetTick) break;
+
+      // Apply structural patch at this tick BEFORE firing events at the same tick
+      if (nextPatch && pTick <= eTick) {
+        applyBoardPatch(nextPatch.patch);
+        r.nextPatchIdx++;
+        if (onState) onState(stateView, null);
+        continue;
+      }
+
+      if (nextEv) {
+        r.nextEventIdx++;
+        if (onEvents && nextEv.evs && nextEv.evs.length > 0) {
+          onEvents(nextEv.evs, stateView);
+        }
+        if (presentationQueue && presentationQueue.isSimFrozen()) {
+          // Freeze playback at the EXACT collision/trigger tick!
+          r.playbackTick = nextEv.k;
+          interpolateReplayAtTick(r, r.playbackTick);
+          return;
+        }
+      }
+    }
+
+    r.playbackTick = targetTick;
+    interpolateReplayAtTick(r, r.playbackTick);
+
+    if (
+      r.playbackTick >= r.totalTicks &&
+      r.nextEventIdx >= r.timelineEvents.length &&
+      r.nextPatchIdx >= r.patches.length &&
+      !(presentationQueue && presentationQueue.isSimFrozen())
+    ) {
+      finishActiveReplay({ sendAck: true });
+    }
+  }
+
+  function stepPeerAimSmoothing(dtSec) {
+    if (!targetPeerAim || !smoothedPeerAim) return;
+    const t = Math.min(1, dtSec * 18);
+    const dAng = Math.atan2(
+      Math.sin(targetPeerAim.angle - smoothedPeerAim.angle),
+      Math.cos(targetPeerAim.angle - smoothedPeerAim.angle)
+    );
+    smoothedPeerAim.angle += dAng * t;
+    smoothedPeerAim.power += (targetPeerAim.power - smoothedPeerAim.power) * t;
+    smoothedPeerAim.ghostDist += (targetPeerAim.ghostDist - smoothedPeerAim.ghostDist) * t;
+    smoothedPeerAim.locked = targetPeerAim.locked;
+    smoothedPeerAim.side = targetPeerAim.side;
+    if (onRemoteAimPreview) onRemoteAimPreview({ ...smoothedPeerAim });
+  }
+
   function handleServerMessage(msg) {
     if (!msg || typeof msg.type !== 'string') return;
 
@@ -141,8 +393,9 @@ export function createWsTransport({
         roomInfo = null;
         stateView = null;
         frameBuffer.length = 0;
+        activeReplay = null;
         saveSession(null);
-        if (onRemoteAimPreview) onRemoteAimPreview(null);
+        clearPeerAim();
         if (onRoomUpdate) onRoomUpdate(null, null, { left: true });
         return;
       }
@@ -150,22 +403,59 @@ export function createWsTransport({
       case 'match_started': {
         roomInfo = msg.room || roomInfo;
         frameBuffer.length = 0;
+        activeReplay = null;
         clockOffsetMs = null;
         lastAimSig = '';
-        if (onRemoteAimPreview) onRemoteAimPreview(null);
+        clearPeerAim();
         if (presentationQueue) presentationQueue.clear();
         if (onMatchStarted) onMatchStarted(roomInfo, session, msg);
         if (onRoomUpdate) onRoomUpdate(roomInfo, session, { matchStarted: true });
         return;
       }
 
+      case 'sim_replay': {
+        // If previous replay was still on its tail, finalize it cleanly first
+        if (activeReplay) {
+          finishActiveReplay({ sendAck: false });
+        }
+        frameBuffer.length = 0;
+        clearPeerAim();
+
+        const startView = msg.startState;
+        if (session && startView) {
+          startView.localSide = session.side;
+        }
+        stateView = startView;
+        if (msg.preEvents && msg.preEvents.length > 0 && onEvents) {
+          onEvents(msg.preEvents, stateView);
+        }
+        if (onState && stateView) {
+          onState(stateView, null);
+        }
+
+        activeReplay = {
+          replayId: msg.replayId,
+          totalTicks: Math.max(1, msg.totalTicks || 1),
+          frames: expandReplayFrames(msg.frames),
+          timelineEvents: Array.isArray(msg.timelineEvents) ? msg.timelineEvents : [],
+          patches: Array.isArray(msg.patches) ? msg.patches : [],
+          endState: msg.endState || null,
+          playbackTick: 0,
+          nextEventIdx: 0,
+          nextPatchIdx: 0,
+          frameCursor: 0,
+        };
+        return;
+      }
+
       case 'state': {
+        // Authoritative state update supersedes any trailing replay
+        activeReplay = null;
         const nextView = msg.state;
         if (session && nextView) {
           nextView.localSide = session.side;
         }
         stateView = nextView;
-        // Reset interpolation buffer on authoritative structural snapshot so ball positions stay exact
         frameBuffer.length = 0;
         if (typeof msg.serverTime === 'number') {
           updateClockOffset(msg.serverTime);
@@ -207,7 +497,16 @@ export function createWsTransport({
       }
 
       case 'peer_aim': {
-        if (onRemoteAimPreview) onRemoteAimPreview(msg.aim || null);
+        const aim = msg.aim;
+        if (!aim || !aim.active) {
+          clearPeerAim();
+        } else {
+          targetPeerAim = { ...aim };
+          if (!smoothedPeerAim || smoothedPeerAim.side !== aim.side) {
+            smoothedPeerAim = { ...aim };
+            if (onRemoteAimPreview) onRemoteAimPreview({ ...smoothedPeerAim });
+          }
+        }
         return;
       }
 
@@ -449,13 +748,14 @@ export function createWsTransport({
       roomInfo = null;
       stateView = null;
       frameBuffer.length = 0;
+      activeReplay = null;
       saveSession(null);
       if (ws) {
         try { ws.close(1000, 'Client disconnected'); } catch {}
         ws = null;
       }
       connected = false;
-      if (onRemoteAimPreview) onRemoteAimPreview(null);
+      clearPeerAim();
     },
 
     createRoom(nickname) {
@@ -492,8 +792,9 @@ export function createWsTransport({
       roomInfo = null;
       stateView = null;
       frameBuffer.length = 0;
+      activeReplay = null;
       saveSession(null);
-      if (onRemoteAimPreview) onRemoteAimPreview(null);
+      clearPeerAim();
     },
 
     setReady(ready) {
@@ -555,6 +856,7 @@ export function createWsTransport({
     },
 
     sendCommand(cmd) {
+      if (activeReplay) return { ok: false, error: '回放结算中，请稍候…' };
       if (!this.isHumanTurn()) return { ok: false, error: '当前非你的回合' };
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         return { ok: false, error: '网络重连中，请稍候…' };
@@ -566,9 +868,14 @@ export function createWsTransport({
       return { ok: true, pending: true };
     },
 
-    tick(_dtSec) {
+    tick(dtSec) {
       if (!stateView) return;
-      // Hold interpolation cleanly while PresentationQueue is playing a Hit-Stop freeze-frame!
+      stepPeerAimSmoothing(dtSec);
+      if (activeReplay) {
+        stepActiveReplay(dtSec);
+        return;
+      }
+      // Fallback for legacy live-frame mode
       if (presentationQueue && presentationQueue.isSimFrozen()) {
         return;
       }

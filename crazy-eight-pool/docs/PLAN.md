@@ -165,8 +165,8 @@ flowchart TD
 - `room-manager.js`：
   - 生成易读 6 位房间码（剔除 `0/O/1/I` 等易混字符）与一键邀请 URL（`?room=XXXXXX`）；
   - 玩家昵称、准备状态自动开局、双方同意「再来一局（Rematch，交替开球先手）」、断线重连 Token（120 秒保活重连不丢局 + 30 秒解锁在线方手动判胜，绝不 AI 代打）；
-  - 服务端 60Hz 懒启动权威物理步进 + **服务端驱动的双端 Hit-Stop 时停同步** + 25Hz 紧凑坐标/自旋帧广播 + 逐座脱敏状态与即时语义事件广播；
-  - 节流转发对手实时瞄准状态（`12Hz` 球杆角度、幽灵球距离与蓄力进度）与 5 种快捷互动表情气泡。
+  - 服务端「瞬间预演录像带（Replay Tape）」零抖动同步架构：2–6ms 权威算完整杆物理并打包 30Hz 增量关键帧 + 精确 Tick 事件 + 逐座脱敏结构补丁一次性下发，双端本地 60–144 FPS 丝滑回放 + 精确帧 Hit-Stop 时停 + 12Hz 平滑观瞄插值；
+  - 配备 `deploy/GCP_GUIDE.md`（谷歌云 Compute Engine Linux VM Docker/Node 一键部署指南）与 `deploy/ONLINE_GUIDE.md`。
 - `crazy-eight-pool/src/client/net/ws-transport.js`：WebSocket 客户端适配层，含 50ms 球体位置与 3D 角速度插值缓冲（传送 `>90px` 自动 Snap）、`sessionStorage` 防双开串号自动重连与大厅房间 UI 联动。
 - `crazy-eight-pool/deploy/`：
   - `render.yaml`（Render 一键免费部署配置）；

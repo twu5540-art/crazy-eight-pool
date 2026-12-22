@@ -141,3 +141,119 @@ export function decodeCompactFrame(frame) {
     gw,
   };
 }
+
+/**
+ * Encodes one keyframe inside a Server-Precomputed Replay Tape (`sim_replay`).
+ * Uses delta encoding against `prevSnap` (Map<ballId, sig>) unless `forceFull` is true,
+ * keeping a full 5-second shot replay under ~15 KB!
+ */
+export function encodeReplayKeyframe(state, tick, prevSnap = null, forceFull = false) {
+  const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
+  const b = [];
+  const aliveIds = new Set();
+
+  for (const ball of state.balls) {
+    if (ball.pocketed) continue;
+    aliveIds.add(ball.id);
+    let flags = 0;
+    if (ball.overpassRide) flags |= 1;
+    if (blindActive && ball.masked) flags |= 2;
+
+    const x10 = Math.round(ball.x * 10);
+    const y10 = Math.round(ball.y * 10);
+    const wx100 = Math.round((ball.wx || 0) * 100);
+    const wy100 = Math.round((ball.wy || 0) * 100);
+    const wz100 = Math.round((ball.wz || 0) * 100);
+    const sig = `${x10},${y10},${wx100},${wy100},${wz100},${flags}`;
+
+    if (forceFull || !prevSnap || prevSnap.get(ball.id) !== sig) {
+      b.push([ball.id, x10, y10, wx100, wy100, wz100, flags]);
+      if (prevSnap) prevSnap.set(ball.id, sig);
+    }
+  }
+
+  if (prevSnap) {
+    for (const id of [...prevSnap.keys()]) {
+      if (!aliveIds.has(id)) prevSnap.delete(id);
+    }
+  }
+
+  let sb = null;
+  if (state.snowball && state.snowball.active) {
+    sb = [
+      Math.round(state.snowball.x * 10),
+      Math.round(state.snowball.y * 10),
+      Math.round(state.snowball.r * 10),
+      Math.round((state.snowball.rot || 0) * 100),
+    ];
+  }
+
+  let pc = null;
+  if (state.phantomCues && state.phantomCues.length > 0) {
+    pc = state.phantomCues.map(p => [
+      p.id,
+      Math.round(p.x * 10),
+      Math.round(p.y * 10),
+      Math.round((p.r || 12.5) * 10),
+    ]);
+  }
+
+  let gw = null;
+  if (state.gravityWell && state.gravityWell.active) {
+    gw = [
+      Math.round(state.gravityWell.x * 10),
+      Math.round(state.gravityWell.y * 10),
+      Math.round(Math.max(0, state.gravityWell.timeLeft) * 100),
+      Math.round((state.gravityWell.maxTime || 0.85) * 100),
+    ];
+  }
+
+  const frame = { k: tick, b };
+  if (sb) frame.sb = sb;
+  if (pc) frame.pc = pc;
+  if (gw) frame.gw = gw;
+  if (state.tableQuake && state.tableQuake.active) frame.tq = 1;
+  return frame;
+}
+
+/**
+ * Extracts a lightweight, already-redacted public board patch for mid-shot structural ticks
+ * (e.g., ball pocketed, Matryoshka spawn, Blind Box reveal, bumper/mole hole collapse).
+ */
+export function extractPublicBoardPatch(redactedView) {
+  return {
+    balls: redactedView.balls,
+    moleHoles: redactedView.moleHoles,
+    overpasses: redactedView.overpasses,
+    portals: redactedView.portals,
+    bumpers: redactedView.bumpers,
+    snowball: redactedView.snowball,
+    phantomCues: redactedView.phantomCues,
+    gravityWell: redactedView.gravityWell,
+    tableQuake: redactedView.tableQuake,
+    activeCueCard: redactedView.activeCueCard,
+    blackHolePartyTurn: redactedView.blackHolePartyTurn,
+    iceTableTurn: redactedView.iceTableTurn,
+    superBounceTurn: redactedView.superBounceTurn,
+    shrink: redactedView.shrink,
+    timidEight: redactedView.timidEight,
+    bloatDebuff: redactedView.bloatDebuff,
+    blindBox: redactedView.blindBox,
+    sides: {
+      p1: {
+        faction: redactedView.sides.p1.faction,
+        mana: redactedView.sides.p1.mana,
+        handCount: redactedView.sides.p1.handCount,
+        remainingOwnCount: redactedView.sides.p1.remainingOwnCount,
+        traps: redactedView.sides.p1.traps,
+      },
+      p2: {
+        faction: redactedView.sides.p2.faction,
+        mana: redactedView.sides.p2.mana,
+        handCount: redactedView.sides.p2.handCount,
+        remainingOwnCount: redactedView.sides.p2.remainingOwnCount,
+        traps: redactedView.sides.p2.traps,
+      },
+    },
+  };
+}

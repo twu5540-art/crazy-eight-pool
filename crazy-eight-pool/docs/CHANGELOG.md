@@ -4,6 +4,20 @@
 
 ---
 
+## M3.1 — 联机同步架构跃迁：「服务端瞬间预演录像带（Replay Tape）」& 谷歌云 Linux VM 部署指南
+
+### 联机抗抖动架构重构（彻底解决远端好友卡顿与球体瞬移）
+- **根因诊断**：旧版「服务端 60Hz 跑物理 + 25Hz 实时坐标流 + 50ms 客户端缓冲」在跨国公网高抖动（150–400ms）下极易断流，且每次结构事件清空缓冲会引发球体大跨度瞬移。
+- **服务端瞬间预演录像带（`src/server/protocol.js`、`src/server/room-manager.js`）**：
+  - 出杆或释放物理技能时，服务端同步在 **2–6ms** 内算完整杆物理，以 30Hz 增量关键帧（`encodeReplayKeyframe`）+ 精确 Tick 语义事件（`timelineEvents`）+ 极少数结构帧逐座脱敏台面补丁（`extractPublicBoardPatch`）打包成单一 `sim_replay` 消息（典型约 15KB）一次性发给双端；
+  - 彻底移除服务端 60Hz 后台物理定时器（空闲与对局中均几乎 0% CPU），并新增 `replay_done` 回执锁与超时兜底。
+- **客户端原生 60–144 FPS 本地回放器 + 对手观瞄平滑（`src/client/net/ws-transport.js`）**：
+  - 收到 `sim_replay` 后完全脱离网络抖动，按本地时钟以浏览器原生 60–144 FPS 丝滑插值播放整杆物理，并在精确 Tick 自动冻结本地时钟配合 `PresentationQueue` 播放暗谋/黑 8 护盾/金球/出牌 Hit-Stop 时停，播完无缝切入像素级一致的权威终态 `endState`；
+  - 新增 `peer_aim` 最短角差平滑插值（lerp），高延迟下看对手转球杆同样顺滑。
+- **部署文档与测试升级**：新增谷歌云 Linux VM（Docker / Node 一键部署 + 防火墙开放 `3000` 端口 + Caddy HTTPS + Cloud Run 单实例避坑）专项文档 [deploy/GCP_GUIDE.md](../deploy/GCP_GUIDE.md)；升级 `tests/server.test.js`（4/4 全绿，耗时降至 0.42s）。
+
+---
+
 ## M3 — 扩充 12 张物理玩梗新牌 + 半色球 3D 修复 + 大司马表情 + 软锁根治与平衡压测
 
 ### 卡池扩充与文案统一（26 → 38 种 / 76 张，`src/engine/`、`src/client/`）

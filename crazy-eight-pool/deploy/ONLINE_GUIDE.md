@@ -48,7 +48,10 @@ cloudflared tunnel --url http://127.0.0.1:3000
 
 ---
 
-## 方案三：免费云端常驻部署（Render / Fly.io）
+## 方案三：云端常驻部署（谷歌云 GCP / Render / Fly.io）
+
+### 0. 谷歌云服务器（GCP Linux VM / Cloud Run）
+详见专项部署文档：[GCP_GUIDE.md](./GCP_GUIDE.md)（含 Compute Engine 虚拟机 Docker / Node 一键起服、防火墙放行 `3000` 端口、以及 Cloud Run 强制单实例避坑命令）。
 
 ### A. Render（零信用卡免费 Web Service）
 1. 将代码推到 GitHub 仓库；
