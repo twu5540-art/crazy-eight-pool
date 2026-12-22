@@ -340,6 +340,69 @@ function runVisualEventNow(ev) {
       sfx.playPortal();
       renderer.spawnRing(ev.x, ev.y, 38, '#fbbf24', 3.5, 0.4);
       break;
+    case 'cue_brake_stop':
+      sfx.playRail(true);
+      renderer.spawnRing(ev.x, ev.y, 44, '#fb923c', 4, 0.45);
+      renderer.spawnSparks(ev.x, ev.y, '#fed7aa', 18);
+      renderer.spawnFloatText(ev.x, ev.y - 16, '急刹!', '#fb923c');
+      break;
+    case 'twin_spawn':
+      sfx.playPortal();
+      renderer.addShake(8);
+      renderer.spawnRing(ev.x, ev.y, 68, '#22d3ee', 4.5, 0.6);
+      renderer.spawnSparks(ev.x, ev.y, '#67e8f9', 22);
+      renderer.spawnFloatText(ev.x, ev.y - 18, '影分身×2!', '#67e8f9');
+      break;
+    case 'phantom_vanish':
+      renderer.spawnRing(ev.x, ev.y, 34, '#22d3ee', 3, 0.35);
+      renderer.spawnSparks(ev.x, ev.y, '#67e8f9', 10);
+      break;
+    case 'magnet_pulse':
+      sfx.playPortal();
+      renderer.addShake(7);
+      renderer.spawnRing(ev.x, ev.y, ev.r || 220, '#f472b6', 5, 0.72);
+      renderer.spawnSparks(ev.x, ev.y, '#fbcfe8', 22);
+      break;
+    case 'bumper_hit':
+      sfx.playCoin();
+      renderer.addShake(5);
+      renderer.spawnRing(ev.x, ev.y, 48, '#e879f9', 4, 0.4);
+      renderer.spawnSparks(ev.x, ev.y, '#fde047', 12);
+      break;
+    case 'gravity_burst':
+      sfx.playExplosion();
+      renderer.addShake(16);
+      renderer.spawnRing(ev.x, ev.y, (ev.r || 240) * 1.05, '#f0abfc', 7, 0.75);
+      renderer.spawnSparks(ev.x, ev.y, '#e879f9', 36);
+      renderer.spawnFloatText(ev.x, ev.y - 20, '星爆!', '#f5d0fe');
+      break;
+    case 'vfx_ice':
+      sfx.playSnowball();
+      renderer.spawnRing(CONST.TABLE_CX, CONST.TABLE_CY, 380, '#7dd3fc', 5, 0.7);
+      break;
+    case 'vfx_wind_gust':
+      sfx.playSnowball();
+      renderer.spawnRing(ev.x, ev.y, ev.r || 125, '#bae6fd', 4.5, 0.55);
+      renderer.spawnSparks(ev.x, ev.y, '#e0f2fe', 16);
+      break;
+    case 'vfx_pickpocket':
+      sfx.playCoin();
+      renderer.addShake(6);
+      break;
+    case 'vfx_sweep':
+      sfx.playPortal();
+      renderer.addShake(10);
+      renderer.spawnRing(CONST.TABLE_CX, CONST.TABLE_CY, 420, '#34d399', 6, 0.72);
+      break;
+    case 'vfx_quake':
+      sfx.playExplosion();
+      renderer.addShake(15);
+      break;
+    case 'vfx_gravity_well':
+      sfx.playPortal();
+      renderer.addShake(8);
+      renderer.spawnRing(ev.x, ev.y, ev.r || 260, '#c084fc', 5, 0.7);
+      break;
     case 'cue_placed':
       renderer.spawnRing(ev.x, ev.y, 36, '#34d399', 3);
       break;
@@ -352,6 +415,7 @@ function runVisualEventNow(ev) {
 const DEFERRED_CARD_VFX = new Set([
   'vfx_star_laser', 'vfx_paint_bomb', 'vfx_mole', 'vfx_overpass',
   'vfx_portal_link', 'vfx_black_hole', 'vfx_shake', 'vfx_ring', 'ball_spawned', 'sfx',
+  'vfx_ice', 'vfx_wind_gust', 'vfx_pickpocket', 'vfx_sweep', 'vfx_quake', 'vfx_gravity_well',
 ]);
 
 function processEventBatch(events) {
@@ -363,12 +427,12 @@ function processEventBatch(events) {
 
     if (ev.type === 'card_played') {
       presentationQueue.enqueue({
-        badge: ev.isSecret ? '暗谋部署' : '技能发动',
+        badge: ev.isSecret ? '暗谋部署' : ev.cardId === 'chaos_lottery' ? '🎰 10费终极狂欢' : '技能发动',
         title: ev.title,
         subtitle: ev.subtitle,
         color: ev.color,
-        kind: ev.isSecret ? 'secret' : 'card',
-        duration: HITSTOP_DURATIONS.card_played,
+        kind: ev.isSecret ? 'secret' : ev.cardId === 'chaos_lottery' ? 'gold' : 'card',
+        duration: ev.cardId === 'chaos_lottery' ? HITSTOP_DURATIONS.chaos_lottery : HITSTOP_DURATIONS.card_played,
         freezeSim: true,
         onStart: () => sfx.playCard(),
         onEnd: () => {
@@ -757,6 +821,8 @@ function renderBanner() {
     chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}</span>`);
   }
   if (st.blackHolePartyTurn) chips.push(`<span class="mod-chip table">🌀 黑洞狂欢</span>`);
+  if (st.iceTableTurn) chips.push(`<span class="mod-chip table">❄️ 冰雪大世界</span>`);
+  if (st.superBounceTurn) chips.push(`<span class="mod-chip gold">🏀 弹力球狂欢</span>`);
   if (st.shrink) chips.push(`<span class="mod-chip table">📐 缩地(${st.shrink.roundsLeft}轮)</span>`);
   if (st.timidEight) chips.push(`<span class="mod-chip gold">😱 胆小黑8(${st.timidEight.roundsLeft}轮)</span>`);
   if (st.bloatDebuff) chips.push(`<span class="mod-chip curse">🎈 ${sideLabel(st, st.bloatDebuff.targetSide)}球膨胀</span>`);
@@ -798,7 +864,13 @@ function renderBanner() {
     return;
   }
   if (st.phase === 'simulating') {
-    textEl.textContent = st.simMode === 'snowball' ? '☃️ 暴走雪球冲撞中…' : '🎱 物理碰撞结算中…';
+    const simLabels = {
+      snowball: '☃️ 暴走雪球冲撞中…',
+      wind_gust: '💨 仙气吹动中…',
+      table_quake: '🌋 掀桌大地震倾斜滚冲中…',
+      gravity_well: '🌌 地爆天星引力聚球中…',
+    };
+    textEl.textContent = simLabels[st.simMode] || '🎱 物理碰撞结算中…';
     return;
   }
 
@@ -808,11 +880,14 @@ function renderBanner() {
     const hints = {
       overpass: targeting.step === 1 ? '🛣️ 第 1 步：点击空位放高架入口（耐久3球）' : '🛣️ 第 2 步：点击任意球袋或地洞作为出口',
       portal_pockets: targeting.step === 1 ? '🚪 第 1 步：点击第 1 个球袋' : '🚪 第 2 步：点击另 1 个不同球袋',
-      snowball: '☃️ 点击方向放出暴走雪球（不耗出杆权）',
+      snowball: '☃️ 点击方向放出暴走雪球',
       paint_bomb: '🎨 点击台面将圈内己方彩球永久刷漆变敌球',
       star_laser: '⚡ 拖拽两点定激光角度与位置（滚轮/R键旋转），松手发射',
       call_pocket: '🎯 点击 1 个球袋押注：下杆进己球 +4💎+2🃏',
-      gold_ball: '🌕 避开红色禁袋圈与白球圈，点击空位（可贴库中段）召唤 1 费财神金球',
+      gold_ball: '🌕 避开红色禁袋圈与白球圈，点击空位召唤财神金球',
+      wind_gust: '💨 点击台面吹出一口气浪，轻推周边群球',
+      gravity_well: '🌌 点击台面投放引力核：先吸拢聚球，再轰然炸散',
+      table_quake: '🌋 点击方向倾斜震动整张球桌，全场球同步滚冲！',
     };
     textEl.textContent = hints[cid] || '选择目标';
     actEl.innerHTML = `<button class="pill-btn danger-btn" id="cancelTargetBtn">✕ 取消</button>`;
@@ -1033,6 +1108,17 @@ function handleTargetingMouseDown(x, y) {
     const { cardIndex } = tg;
     targeting = null;
     activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
+  } else if (cid === 'wind_gust' || cid === 'gravity_well') {
+    const { cardIndex } = tg;
+    targeting = null;
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { x, y } });
+  } else if (cid === 'table_quake') {
+    const dx = x - CONST.TABLE_CX;
+    const dy = y - CONST.TABLE_CY;
+    if (Math.hypot(dx, dy) < 8) return;
+    const { cardIndex } = tg;
+    targeting = null;
+    activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { dirX: dx, dirY: dy } });
   }
 }
 

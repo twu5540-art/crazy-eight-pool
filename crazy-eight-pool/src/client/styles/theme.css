@@ -695,13 +695,13 @@ canvas#tableCanvas.show-cursor { cursor: crosshair; }
   background: rgba(24, 14, 10, 0.98);
   border: 1.5px solid var(--brass);
   border-radius: 11px;
-  padding: 6px;
+  padding: 7px;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.85);
-  min-width: 148px;
-  flex-direction: column;
-  gap: 4px;
+  min-width: 288px;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
 }
-.emote-popover.open { display: flex; }
+.emote-popover.open { display: grid; }
 .emote-item-btn {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid transparent;

@@ -59,52 +59,103 @@ const CUE_PRO_DOTS = [
   [0, 0, 1], [0, 0, -1],
 ];
 
-// Draw one spherical polar cap (for 3D rolling stripes!) onto an already-clipped ball circle
-function drawSphericalCap(ctx, bx, by, R, axis, capHalfAngleRad, fillStyle) {
+export const STRIPE_CAP_HALF_ANGLE = 0.90; // ~51.5 deg polar cap -> bold recognizable stripe at every 3D angle!
+
+/**
+ * Exact visible front-hemisphere (z >= 0) boundary polygon of a spherical polar cap
+ * { p in S^2 : p · axis >= cos(capHalfAngleRad) }, returned in normalized ball coords ([-1, 1], RH +Y up).
+ * Returns null if the cap lies entirely on the back hemisphere.
+ *
+ * Fixes the classic back-hemisphere rim wrap bug where projecting pz < 0 vertices onto
+ * the unit silhouette caused caps with -sin(a) < nz < -cos(a) to wrap around (0,0) and paint the whole ball white.
+ */
+export function computeSphericalCapPolygon(axis, capHalfAngleRad = STRIPE_CAP_HALF_ANGLE, steps = 28) {
+  const [nx, ny, nz] = axis;
   const cosA = Math.cos(capHalfAngleRad);
   const sinA = Math.sin(capHalfAngleRad);
-  const [nx, ny, nz] = axis;
 
-  // Build orthonormal tangent basis (t1, t2) perpendicular to axis
-  let tx, ty, tz;
-  if (Math.abs(nx) < 0.8) {
-    // cross([1,0,0], n) = (0, -nz, ny)
-    tx = 0; ty = -nz; tz = ny;
-  } else {
-    // cross([0,1,0], n) = (nz, 0, -nx)
-    tx = nz; ty = 0; tz = -nx;
+  // Case 1: Entire cap lies strictly on back hemisphere (z <= 0)
+  if (nz <= -sinA + 1e-6) return null;
+
+  // Case 2: Entire cap lies strictly on front hemisphere (z >= 0) -> closed projected ellipse
+  if (nz >= sinA - 1e-6) {
+    let tx, ty, tz;
+    if (Math.abs(nx) < 0.8) {
+      tx = 0; ty = -nz; tz = ny;
+    } else {
+      tx = nz; ty = 0; tz = -nx;
+    }
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    const bx2 = ny * tz - nz * ty;
+    const by2 = nz * tx - nx * tz;
+
+    const pts = [];
+    for (let i = 0; i < steps; i++) {
+      const phi = (i / steps) * Math.PI * 2;
+      const cp = Math.cos(phi);
+      const sp = Math.sin(phi);
+      pts.push([
+        cosA * nx + sinA * (cp * tx + sp * bx2),
+        cosA * ny + sinA * (cp * ty + sp * by2),
+      ]);
+    }
+    return pts;
   }
-  const tl = Math.hypot(tx, ty, tz) || 1;
-  tx /= tl; ty /= tl; tz /= tl;
-  // t2 = n × t1
-  const bx2 = ny * tz - nz * ty;
-  const by2 = nz * tx - nx * tz;
-  const bz2 = nx * ty - ny * tx;
 
-  const steps = 28;
-  let anyVisible = false;
+  // Case 3: Cap crosses z = 0 horizon at exactly 2 points.
+  // Use canonical horizontal orthonormal basis:
+  //   h  = (nx/rxy, ny/rxy, 0)
+  //   t1 = (-hy, hx, 0)          -> strictly in z = 0 plane
+  //   t2 = n × t1 = (-nz*hx, -nz*hy, rxy) -> t2_z = +rxy > 0
+  // Then pz(phi) = cosA*nz + sinA*sin(phi)*rxy >= 0 iff phi in [phi0, PI - phi0].
+  const rxy = Math.hypot(nx, ny);
+  if (rxy < 1e-6) return null;
+  const hx = nx / rxy;
+  const hy = ny / rxy;
+  const t1x = -hy;
+  const t1y = hx;
+  const t2x = -nz * hx;
+  const t2y = -nz * hy;
+
+  const s0 = Math.max(-1, Math.min(1, -(cosA * nz) / (sinA * rxy)));
+  const phi0 = Math.asin(s0);
+  const phi1 = Math.PI - phi0;
+
   const pts = [];
-  for (let i = 0; i < steps; i++) {
-    const phi = (i / steps) * Math.PI * 2;
+  const rimSteps = Math.max(12, Math.round(steps * 0.75));
+  for (let i = 0; i <= rimSteps; i++) {
+    const phi = phi0 + ((phi1 - phi0) * i) / rimSteps;
     const cp = Math.cos(phi);
     const sp = Math.sin(phi);
-    let px = cosA * nx + sinA * (cp * tx + sp * bx2);
-    let py = cosA * ny + sinA * (cp * ty + sp * by2);
-    const pz = cosA * nz + sinA * (cp * tz + sp * bz2);
-    if (pz > -0.02) anyVisible = true;
-    if (pz < 0) {
-      // Project back-hemisphere rim seamlessly onto silhouette horizon
-      const rl = Math.hypot(px, py) || 1;
-      px /= rl;
-      py /= rl;
-    }
-    pts.push([bx + px * R, by - py * R]);
+    pts.push([
+      cosA * nx + sinA * (cp * t1x + sp * t2x),
+      cosA * ny + sinA * (cp * t1y + sp * t2y),
+    ]);
   }
-  if (!anyVisible) return;
+
+  // Close along the silhouette unit circle from (theta0 - dTheta) through theta0 to (theta0 + dTheta)
+  const theta0 = Math.atan2(hy, hx);
+  const dTheta = Math.acos(Math.max(-1, Math.min(1, cosA / rxy)));
+  const arcSteps = Math.max(8, Math.round(steps * 0.5));
+  for (let i = 1; i < arcSteps; i++) {
+    const th = (theta0 - dTheta) + (2 * dTheta * i) / arcSteps;
+    pts.push([Math.cos(th), Math.sin(th)]);
+  }
+
+  return pts;
+}
+
+// Draw one spherical polar cap (for 3D rolling stripes!) onto an already-clipped ball circle
+function drawSphericalCap(ctx, bx, by, R, axis, capHalfAngleRad, fillStyle) {
+  const pts = computeSphericalCapPolygon(axis, capHalfAngleRad, 28);
+  if (!pts || pts.length < 3) return;
 
   ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.moveTo(bx + pts[0][0] * R, by - pts[0][1] * R);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(bx + pts[i][0] * R, by - pts[i][1] * R);
+  }
   ctx.closePath();
   ctx.fillStyle = fillStyle;
   ctx.fill();
@@ -219,13 +270,12 @@ export function createBall3DTracker() {
           });
         }
       } else if (b.style === 'stripe') {
-        // Colored base + 2 true 3D white polar caps => seamless rolling equatorial stripe band!
+        // Colored base + 2 exact 3D white polar caps => crisp rolling equatorial stripe band at every angle!
         ctx.fillStyle = b.color;
         ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
         const capAxis = quatRotateVec(q, [0, 1, 0]);
-        const capAngle = 0.98; // ~56 deg polar cap -> classic wide billiard stripe!
-        drawSphericalCap(ctx, bx, by, drawR, capAxis, capAngle, '#f8fafc');
-        drawSphericalCap(ctx, bx, by, drawR, [-capAxis[0], -capAxis[1], -capAxis[2]], capAngle, '#f8fafc');
+        drawSphericalCap(ctx, bx, by, drawR, capAxis, STRIPE_CAP_HALF_ANGLE, '#f8fafc');
+        drawSphericalCap(ctx, bx, by, drawR, [-capAxis[0], -capAxis[1], -capAxis[2]], STRIPE_CAP_HALF_ANGLE, '#f8fafc');
       } else if (b.style === 'cue') {
         ctx.fillStyle = state.activeCueCard === 'cue_bowling' ? '#e2e8f0' : '#f8fafc';
         ctx.fillRect(bx - drawR, by - drawR, drawR * 2, drawR * 2);
@@ -238,8 +288,17 @@ export function createBall3DTracker() {
             c.beginPath(); c.arc(-R * 0.04, R * 0.16, R * 0.16, 0, Math.PI * 2); c.fill();
           });
         } else {
-          // Pro-Cup 6-dot cue ball: visibly spins in place on backspin/English/Massé!
-          const dotColor = state.activeCueCard === 'cue_shovel' ? '#f59e0b' : '#dc2626';
+          // Pro-Cup 6-dot cue ball: color-coded by active cue form!
+          const dotColor =
+            state.activeCueCard === 'cue_shovel'
+              ? '#f59e0b'
+              : state.activeCueCard === 'cue_brake'
+                ? '#f97316'
+                : state.activeCueCard === 'cue_twin'
+                  ? '#06b6d4'
+                  : state.activeCueCard === 'cue_magnet'
+                    ? '#ec4899'
+                    : '#dc2626';
           for (const dir of CUE_PRO_DOTS) {
             const p = quatRotateVec(q, dir);
             if (p[2] <= 0.12) continue;

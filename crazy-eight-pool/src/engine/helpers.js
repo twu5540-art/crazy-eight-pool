@@ -51,6 +51,7 @@ export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
     minPocketDist = 0,
     ballPadding = 3.5,
     ignoreOverpasses = false,
+    ignoreBumpers = false,
     extraCircles = [],
     minCueDist = 0,
     kitchenOnly = false,
@@ -83,6 +84,11 @@ export function isLegalCircleSpot(state, x, y, radius, opts = {}) {
   if (!ignoreOverpasses && state.overpasses) {
     for (const ov of state.overpasses) {
       if (Math.hypot(x - ov.entryX, y - ov.entryY) < radius + ov.entryR + 4) return false;
+    }
+  }
+  if (!ignoreBumpers && state.bumpers) {
+    for (const bp of state.bumpers) {
+      if (Math.hypot(x - bp.x, y - bp.y) < radius + bp.r + 5) return false;
     }
   }
   for (const ec of extraCircles) {
@@ -132,6 +138,12 @@ export function resolveBallOverlaps(state, clampEntities = false) {
     for (const ov of state.overpasses) {
       ov.entryX = Math.max(b.left + 52, Math.min(b.right - 52, ov.entryX));
       ov.entryY = Math.max(b.top + 52, Math.min(b.bottom - 52, ov.entryY));
+    }
+    if (state.bumpers) {
+      for (const bp of state.bumpers) {
+        bp.x = Math.max(b.left + 56, Math.min(b.right - 56, bp.x));
+        bp.y = Math.max(b.top + 56, Math.min(b.bottom - 56, bp.y));
+      }
     }
   }
 
@@ -189,6 +201,21 @@ export function resolveBallOverlaps(state, clampEntities = false) {
           a.x = p.x + (tx / tl) * safeR;
           a.y = p.y + (ty / tl) * safeR;
           moved = true;
+        }
+      }
+      if (state.bumpers) {
+        for (const bp of state.bumpers) {
+          const minD = a.r + bp.r + 2;
+          const dx = a.x - bp.x;
+          const dy = a.y - bp.y;
+          const d = Math.hypot(dx, dy);
+          if (d < minD) {
+            const nx = d > 0.001 ? dx / d : 1;
+            const ny = d > 0.001 ? dy / d : 0;
+            a.x = bp.x + nx * minD;
+            a.y = bp.y + ny * minD;
+            moved = true;
+          }
         }
       }
     }
@@ -602,7 +629,15 @@ export function tryTriggerSecretSwap(state, events, cueBall, struckBall) {
 export function tryTriggerSecretWeld(state, events, ball, pocket) {
   const tracker = state.shotTracker;
   if (!tracker || tracker.tableSecretTriggered) return false;
-  if (state.simMode !== 'shot' && state.simMode !== 'snowball') return false;
+  if (
+    state.simMode !== 'shot' &&
+    state.simMode !== 'snowball' &&
+    state.simMode !== 'wind_gust' &&
+    state.simMode !== 'table_quake' &&
+    state.simMode !== 'gravity_well'
+  ) {
+    return false;
+  }
   const actor = state.turn;
   const defender = getOpponent(actor);
   const defSide = state.sides[defender];
@@ -706,4 +741,117 @@ export function tryTriggerSecretInterrupt(state, events, actor, opponent) {
   });
   addLog(state, events, 'trap', `🛑 ${sideLabel(state, opponent)}触发暗谋【顺水推舟】！强行剥夺${sideLabel(state, actor)}返还的出杆权，${sideLabel(state, opponent)}抽 1 张牌！`);
   return true;
+}
+
+// =========================================================================
+// AUTO-PAYLOAD GENERATOR FOR 10-COST CHAOS LOTTERY (GUARANTEED LEGAL!)
+// =========================================================================
+export function pickAutoPayloadForCard(state, side, cardId) {
+  const b = getPlayBounds(state);
+  const allPockets = getAllPockets(state);
+  const cue = getCueBall(state);
+  const activeBalls = state.balls.filter(ball => !ball.pocketed && ball.type !== 'cue');
+
+  switch (cardId) {
+    case 'gold_ball': {
+      for (let i = 0; i < 40; i++) {
+        const x = b.left + 80 + state.rng.next() * Math.max(40, b.width - 160);
+        const y = b.top + 60 + state.rng.next() * Math.max(40, b.height - 120);
+        if (
+          isLegalCircleSpot(state, x, y, CONST.BALL_R, {
+            minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+            minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
+            pocketPadding: 18,
+            ballPadding: 5,
+          })
+        ) {
+          return { x, y };
+        }
+      }
+      return findSafeSpot(state, CONST.TABLE_CX, CONST.TABLE_CY, CONST.BALL_R, {
+        strict: true,
+        minCueDist: CONST.GOLD_BALL_MIN_CUE_DIST,
+        minPocketDist: CONST.GOLD_BALL_MIN_POCKET_DIST,
+        pocketPadding: 18,
+        ballPadding: 5,
+      });
+    }
+
+    case 'overpass': {
+      const spot = findSafeSpot(
+        state,
+        b.left + b.width * (0.3 + state.rng.next() * 0.4),
+        b.top + b.height * (0.25 + state.rng.next() * 0.5),
+        CONST.OVERPASS_ENTRY_R,
+        { strict: true, pocketPadding: 14, ballPadding: 6 }
+      );
+      if (!spot || allPockets.length === 0) return null;
+      const exitP = state.rng.pick(allPockets);
+      return { entryX: spot.x, entryY: spot.y, exitUid: exitP.uid };
+    }
+
+    case 'portal_pockets': {
+      if (allPockets.length < 2) return null;
+      const pool = [...allPockets];
+      state.rng.shuffle(pool);
+      return { uidA: pool[0].uid, uidB: pool[1].uid };
+    }
+
+    case 'call_pocket': {
+      if (allPockets.length === 0) return null;
+      return { pocketUid: state.rng.pick(allPockets).uid };
+    }
+
+    case 'snowball': {
+      if (!cue || cue.pocketed) return null;
+      const target = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      let dx = target.x - cue.x;
+      let dy = target.y - cue.y;
+      if (Math.hypot(dx, dy) < 5) { dx = 100; dy = 0; }
+      return { dirX: dx, dirY: dy };
+    }
+
+    case 'paint_bomb': {
+      const own = getRemainingOwnBalls(state, side);
+      const anchor = own.length > 0 ? state.rng.pick(own) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      return { x: anchor.x, y: anchor.y };
+    }
+
+    case 'star_laser': {
+      const own = getRemainingOwnBalls(state, side);
+      const anchor = own.length > 0 ? state.rng.pick(own) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      const ang = state.rng.next() * Math.PI * 2;
+      return {
+        x1: anchor.x,
+        y1: anchor.y,
+        x2: anchor.x + Math.cos(ang) * 140,
+        y2: anchor.y + Math.sin(ang) * 140,
+      };
+    }
+
+    case 'wind_gust': {
+      const anchor = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      const ang = state.rng.next() * Math.PI * 2;
+      return {
+        x: Math.max(b.left + 25, Math.min(b.right - 25, anchor.x + Math.cos(ang) * 28)),
+        y: Math.max(b.top + 25, Math.min(b.bottom - 25, anchor.y + Math.sin(ang) * 28)),
+      };
+    }
+
+    case 'table_quake': {
+      const ang = state.rng.next() * Math.PI * 2;
+      return { dirX: Math.cos(ang) * 100, dirY: Math.sin(ang) * 100 };
+    }
+
+    case 'gravity_well': {
+      const anchor = activeBalls.length > 0 ? state.rng.pick(activeBalls) : { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+      return {
+        x: Math.max(b.left + 45, Math.min(b.right - 45, anchor.x)),
+        y: Math.max(b.top + 45, Math.min(b.bottom - 45, anchor.y)),
+      };
+    }
+
+    default:
+      return {};
+  }
 }

@@ -33,6 +33,14 @@ function isSegmentClear(state, x1, y1, x2, y2, ignoreIds, clearanceR = CONST.BAL
       return false;
     }
   }
+  if (state.bumpers && state.bumpers.length > 0) {
+    for (const bp of state.bumpers) {
+      const t = Math.max(0, Math.min(1, ((bp.x - x1) * vx + (bp.y - y1) * vy) / lenSq));
+      if (Math.hypot(bp.x - (x1 + t * vx), bp.y - (y1 + t * vy)) < bp.r + CONST.BALL_R * 0.95) {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -274,6 +282,95 @@ function pickCardCommand(state, side, isPostShot) {
       options.push({ idx: i, prio: 83, payload: {} });
     } else if (cid === 'roulette_coin' && ai.hand.length <= 7 && ai.mana <= 6) {
       options.push({ idx: i, prio: 74, payload: {} });
+    } else if (cid === 'chaos_lottery') {
+      options.push({ idx: i, prio: isPostShot ? 97 : 86, payload: {} });
+    } else if (cid === 'pickpocket') {
+      options.push({ idx: i, prio: 87, payload: {} });
+    } else if (cid === 'table_sweep') {
+      const clutter =
+        state.moleHoles.length +
+        state.overpasses.length +
+        state.portals.length +
+        (state.bumpers ? state.bumpers.length : 0) +
+        (state.shrink ? 1 : 0) +
+        (state.timidEight ? 1 : 0) +
+        (state.bloatDebuff ? 1 : 0);
+      const hurtByBloat = !!(state.bloatDebuff && state.bloatDebuff.targetSide === side);
+      const hurtByTimid = !!(state.timidEight && !open && aiBalls.length <= 1);
+      if (hurtByBloat || hurtByTimid || clutter >= 2) {
+        options.push({ idx: i, prio: hurtByBloat || hurtByTimid ? 92 : 80, payload: {} });
+      }
+    } else if (cid === 'cue_twin' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 2) {
+      options.push({ idx: i, prio: 85, payload: {} });
+    } else if (cid === 'cue_magnet' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 1) {
+      options.push({ idx: i, prio: 84, payload: {} });
+    } else if (cid === 'cue_brake' && !isPostShot && state.shotsRemaining > 0 && bestShot) {
+      options.push({ idx: i, prio: 79, payload: {} });
+    } else if (cid === 'ice_table' && !isPostShot && state.shotsRemaining > 0 && ai.hand.length <= 7) {
+      options.push({ idx: i, prio: 76, payload: {} });
+    } else if (cid === 'super_bounce' && !isPostShot && state.shotsRemaining > 0 && (!bestShot || aiBalls.length >= 3)) {
+      options.push({ idx: i, prio: 75, payload: {} });
+    } else if (cid === 'pinball_bumpers' && (!state.bumpers || state.bumpers.length < CONST.MAX_BUMPERS)) {
+      options.push({ idx: i, prio: 71, payload: {} });
+    } else if (cid === 'wind_gust' && ai.hand.length <= 7) {
+      const pool = blindActive
+        ? state.balls.filter(b => !b.pocketed && b.type !== 'cue')
+        : aiBalls.length > 0
+          ? aiBalls
+          : state.balls.filter(b => !b.pocketed && b.type !== 'cue');
+      if (pool.length > 0) {
+        const pks = getAllPockets(state);
+        let bestTarget = null;
+        let bestDist = Infinity;
+        let bestPocket = pks[0];
+        for (const tb of pool) {
+          for (const p of pks) {
+            const d = Math.hypot(p.x - tb.x, p.y - tb.y);
+            if (d < bestDist) { bestDist = d; bestTarget = tb; bestPocket = p; }
+          }
+        }
+        if (bestTarget && bestPocket) {
+          const dx = bestPocket.x - bestTarget.x;
+          const dy = bestPocket.y - bestTarget.y;
+          const l = Math.hypot(dx, dy) || 1;
+          const bounds = getPlayBounds(state);
+          const gx = Math.max(bounds.left + 20, Math.min(bounds.right - 20, bestTarget.x - (dx / l) * 26));
+          const gy = Math.max(bounds.top + 20, Math.min(bounds.bottom - 20, bestTarget.y - (dy / l) * 26));
+          options.push({ idx: i, prio: bestDist < 120 ? 84 : 76, payload: { x: gx, y: gy } });
+        }
+      }
+    } else if (cid === 'table_quake') {
+      const pool = blindActive ? state.balls.filter(b => !b.pocketed && b.type !== 'cue') : aiBalls;
+      const pks = getAllPockets(state);
+      let dirX = 1;
+      let dirY = 0;
+      if (pool.length > 0 && pks.length > 0) {
+        let bestPair = null;
+        let bestD = Infinity;
+        for (const tb of pool) {
+          for (const p of pks) {
+            const d = Math.hypot(p.x - tb.x, p.y - tb.y);
+            if (d < bestD) { bestD = d; bestPair = { tb, p }; }
+          }
+        }
+        if (bestPair) {
+          dirX = bestPair.p.x - bestPair.tb.x;
+          dirY = bestPair.p.y - bestPair.tb.y;
+        }
+      }
+      if (Math.hypot(dirX, dirY) < 2) { dirX = 100; dirY = 0; }
+      options.push({ idx: i, prio: !bestShot ? 90 : 82, payload: { dirX, dirY } });
+    } else if (cid === 'gravity_well') {
+      const active = state.balls.filter(b => !b.pocketed && b.type !== 'cue');
+      let bestSpot = null;
+      let bestCnt = 0;
+      for (const anchor of active) {
+        const cnt = active.filter(o => Math.hypot(o.x - anchor.x, o.y - anchor.y) < CONST.GRAVITY_PULL_R * 0.85).length;
+        if (cnt > bestCnt) { bestCnt = cnt; bestSpot = { x: anchor.x, y: anchor.y }; }
+      }
+      if (bestSpot && bestCnt >= 2) {
+        options.push({ idx: i, prio: !bestShot ? 89 : 81, payload: bestSpot });
+      }
     } else if (CARD_MAP[cid].category === 'secret') {
       const base = cid === 'secret_counter' || cid === 'secret_weld' || cid === 'secret_matryoshka' ? 86 : 77;
       options.push({ idx: i, prio: base + state.rng.next() * 8, payload: {} });

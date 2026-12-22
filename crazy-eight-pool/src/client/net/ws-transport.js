@@ -196,6 +196,8 @@ export function createWsTransport({
           seq: decoded.seq,
           balls: decoded.balls,
           sb: decoded.sb,
+          pc: decoded.pc || [],
+          gw: decoded.gw || null,
         });
         // Keep buffer bounded (~15 frames = 600ms max)
         while (frameBuffer.length > 15) {
@@ -379,6 +381,40 @@ export function createWsTransport({
     } else {
       stateView.snowball = null;
     }
+
+    // Interpolate shadow-clone phantom cue balls
+    if (fB.pc && fB.pc.length > 0) {
+      const aMap = new Map((fA.pc || []).map(p => [p.id, p]));
+      stateView.phantomCues = fB.pc.map((bp) => {
+        const ap = aMap.get(bp.id);
+        if (!ap) return { ...bp };
+        return {
+          id: bp.id,
+          x: ap.x + (bp.x - ap.x) * alpha,
+          y: ap.y + (bp.y - ap.y) * alpha,
+          r: bp.r,
+        };
+      });
+    } else if (fA.pc && fA.pc.length > 0 && alpha < 0.5) {
+      stateView.phantomCues = fA.pc.map(p => ({ ...p }));
+    } else {
+      stateView.phantomCues = [];
+    }
+
+    // Interpolate Gravity Well countdown
+    if (fA.gw && fB.gw) {
+      stateView.gravityWell = {
+        active: true,
+        x: fB.gw.x,
+        y: fB.gw.y,
+        timeLeft: fA.gw.timeLeft + (fB.gw.timeLeft - fA.gw.timeLeft) * alpha,
+        maxTime: fB.gw.maxTime,
+      };
+    } else if (fB.gw || fA.gw) {
+      stateView.gravityWell = fB.gw || fA.gw;
+    } else {
+      stateView.gravityWell = null;
+    }
   }
 
   function applySingleFrameToView(frame) {
@@ -394,6 +430,8 @@ export function createWsTransport({
       ball.overpassRide = d.overpassRide ? (ball.overpassRide || { active: true }) : null;
     }
     stateView.snowball = frame.sb ? { ...frame.sb } : null;
+    stateView.phantomCues = (frame.pc || []).map(p => ({ ...p }));
+    stateView.gravityWell = frame.gw ? { ...frame.gw } : null;
   }
 
   return {

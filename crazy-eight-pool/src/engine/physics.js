@@ -479,6 +479,13 @@ export function stepPhysicsTick(state, events) {
   const pockets = getAllPockets(state);
   const isLaserSim = state.simMode === 'laser_knockback';
   const isSnowSim = state.simMode === 'snowball';
+  const superBounceActive = !!(
+    state.superBounceTurn &&
+    state.simMode === 'shot' &&
+    tracker.simElapsed < CONST.SUPER_BOUNCE_ACTIVE_SEC
+  );
+  const ballRestitution = superBounceActive ? CONST.SUPER_BALL_RESTITUTION : CONST.BALL_RESTITUTION;
+  const railRestitution = superBounceActive ? CONST.SUPER_RAIL_RESTITUTION : CONST.RAIL_RESTITUTION;
 
   // Adaptive substeps for zero high-speed tunneling
   let maxSpeed = 0;
@@ -489,6 +496,11 @@ export function stepPhysicsTick(state, events) {
   }
   if (state.snowball && state.snowball.active) {
     maxSpeed = Math.max(maxSpeed, Math.hypot(state.snowball.vx, state.snowball.vy));
+  }
+  if (state.phantomCues && state.phantomCues.length > 0) {
+    for (const pc of state.phantomCues) {
+      maxSpeed = Math.max(maxSpeed, Math.hypot(pc.vx, pc.vy));
+    }
   }
   const substeps = Math.min(
     CONST.MAX_SUBSTEPS,
@@ -505,6 +517,9 @@ export function stepPhysicsTick(state, events) {
     if (b.timidFleeTimer > 0) {
       b.timidFleeTimer = Math.max(0, b.timidFleeTimer - dtSec);
     }
+    if (b.bumperCooldown > 0) {
+      b.bumperCooldown = Math.max(0, b.bumperCooldown - dtSec);
+    }
   }
 
   // Snowball lifetime
@@ -515,6 +530,56 @@ export function stepPhysicsTick(state, events) {
       addLog(state, events, 'sys', '☃️ 暴走雪球融化消散！');
       state.snowball.active = false;
     }
+  }
+
+  // Table Quake timer
+  if (state.tableQuake && state.tableQuake.active) {
+    state.tableQuake.timeLeft -= dtSec;
+    if (state.tableQuake.timeLeft <= 0) {
+      state.tableQuake.active = false;
+    }
+  }
+
+  // Gravity Well timer + burst trigger
+  if (state.gravityWell && state.gravityWell.active) {
+    state.gravityWell.timeLeft -= dtSec;
+    if (state.gravityWell.timeLeft <= 0 && !state.gravityWell.burstDone) {
+      const gw = state.gravityWell;
+      gw.burstDone = true;
+      gw.active = false;
+      let blasted = 0;
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide) continue;
+        const dx = b.x - gw.x;
+        const dy = b.y - gw.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= CONST.GRAVITY_PULL_R + 36) {
+          let ux;
+          let uy;
+          if (dist > 2) {
+            ux = dx / dist;
+            uy = dy / dist;
+          } else {
+            const ang = state.rng.next() * Math.PI * 2;
+            ux = Math.cos(ang);
+            uy = Math.sin(ang);
+          }
+          const falloff = Math.max(0.45, 1 - dist / (CONST.GRAVITY_PULL_R + 65));
+          b.vx = ux * CONST.GRAVITY_BURST_POWER * falloff;
+          b.vy = uy * CONST.GRAVITY_BURST_POWER * falloff;
+          clearCueSpin(b);
+          clampBallSpeed(b);
+          blasted++;
+        }
+      }
+      emit(events, { type: 'gravity_burst', x: gw.x, y: gw.y, r: CONST.GRAVITY_PULL_R, blasted });
+      addLog(state, events, 'sys', `🌌 【地爆天星】星爆引爆！${blasted} 颗球高速向四周炸散！`);
+    }
+  }
+
+  // Magnet Pulse timer
+  if (tracker.magnetPulse && tracker.magnetPulse.timeLeft > 0) {
+    tracker.magnetPulse.timeLeft = Math.max(0, tracker.magnetPulse.timeLeft - dtSec);
   }
 
   const eightBall = getEightBall(state);
@@ -602,6 +667,77 @@ export function stepPhysicsTick(state, events) {
     // 1b. Timid Black 8 steering
     if (!isLaserSim && eightBall) {
       applyTimidEightForce(state, eightBall, subScale, pockets, bounds);
+    }
+
+    // 1c. Table Quake directional tilt acceleration
+    if (state.simMode === 'table_quake' && state.tableQuake && state.tableQuake.active) {
+      const q = state.tableQuake;
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide) continue;
+        b.vx += q.ux * CONST.QUAKE_ACCEL * subScale;
+        b.vy += q.uy * CONST.QUAKE_ACCEL * subScale;
+        clampBallSpeed(b);
+      }
+    }
+
+    // 1d. Gravity Well implosion vortex pull
+    if (state.simMode === 'gravity_well' && state.gravityWell && state.gravityWell.active) {
+      const gw = state.gravityWell;
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide) continue;
+        const dx = gw.x - b.x;
+        const dy = gw.y - b.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 4 && d < CONST.GRAVITY_PULL_R) {
+          const ux = dx / d;
+          const uy = dy / d;
+          const strength = (0.35 + (1 - d / CONST.GRAVITY_PULL_R) * 0.85) * CONST.GRAVITY_PULL_ACCEL * subScale;
+          b.vx += ux * strength;
+          b.vy += uy * strength;
+          // Damp tangential orbit so balls pack cleanly into the core before bursting
+          const tx = -uy;
+          const ty = ux;
+          const vTan = b.vx * tx + b.vy * ty;
+          b.vx -= tx * vTan * 0.05 * subScale;
+          b.vy -= ty * vTan * 0.05 * subScale;
+          clampBallSpeed(b);
+        }
+      }
+    }
+
+    // 1e. Cue Magnet pulse (pulls actor's own/gold balls toward nearest open non-portal pocket; blind-box safe!)
+    if (tracker.magnetPulse && tracker.magnetPulse.timeLeft > 0 && !isLaserSim) {
+      const mp = tracker.magnetPulse;
+      const blindActive = !!(state.blindBox && state.blindBox.turnsLeft > 0);
+      const open = isOpenTable(state);
+      const openPockets = pockets.filter(
+        p => !state.portals.some(pt => pt.uidA === p.uid || pt.uidB === p.uid)
+      );
+      const targetPockets = openPockets.length > 0 ? openPockets : pockets;
+
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide || b.type === 'cue' || b.type === 'eight') continue;
+        if (Math.hypot(b.x - mp.x, b.y - mp.y) > mp.radius) continue;
+        const isValid = blindActive
+          ? true
+          : b.type === 'gold_ball' || open || getBallOwner(state, b) === tracker.actor;
+        if (!isValid) continue;
+
+        let bestP = null;
+        let bestD = Infinity;
+        for (const p of targetPockets) {
+          if (b.immunePocketUid === p.uid) continue;
+          const pd = Math.hypot(p.x - b.x, p.y - b.y);
+          if (pd < bestD) { bestD = pd; bestP = p; }
+        }
+        if (bestP && bestD > 2) {
+          const ux = (bestP.x - b.x) / bestD;
+          const uy = (bestP.y - b.y) / bestD;
+          b.vx += ux * CONST.MAGNET_ACCEL * subScale;
+          b.vy += uy * CONST.MAGNET_ACCEL * subScale;
+          clampBallSpeed(b);
+        }
+      }
     }
 
     // 2. Integrate positions (ground balls + overpass riders)
@@ -793,17 +929,17 @@ export function stepPhysicsTick(state, events) {
       let bounced = false;
       if (b.x - b.r < bounds.left) {
         b.x = bounds.left + b.r;
-        if (b.vx < 0) { b.vx = -b.vx * CONST.RAIL_RESTITUTION; railNx = 1; bounced = true; }
+        if (b.vx < 0) { b.vx = -b.vx * railRestitution; railNx = 1; bounced = true; }
       } else if (b.x + b.r > bounds.right) {
         b.x = bounds.right - b.r;
-        if (b.vx > 0) { b.vx = -b.vx * CONST.RAIL_RESTITUTION; railNx = -1; bounced = true; }
+        if (b.vx > 0) { b.vx = -b.vx * railRestitution; railNx = -1; bounced = true; }
       }
       if (b.y - b.r < bounds.top) {
         b.y = bounds.top + b.r;
-        if (b.vy < 0) { b.vy = -b.vy * CONST.RAIL_RESTITUTION; railNy = 1; bounced = true; }
+        if (b.vy < 0) { b.vy = -b.vy * railRestitution; railNy = 1; bounced = true; }
       } else if (b.y + b.r > bounds.bottom) {
         b.y = bounds.bottom - b.r;
-        if (b.vy > 0) { b.vy = -b.vy * CONST.RAIL_RESTITUTION; railNy = -1; bounced = true; }
+        if (b.vy > 0) { b.vy = -b.vy * railRestitution; railNy = -1; bounced = true; }
       }
 
       if (bounced) {
@@ -828,6 +964,149 @@ export function stepPhysicsTick(state, events) {
         if (!railEmittedThisTick) {
           railEmittedThisTick = true;
           emit(events, { type: 'rail_hit', x: b.x, y: b.y });
+        }
+      }
+    }
+
+    // 4b. Pinball Bumpers Collisions (high-elastic neon bounce + 5-hit durability!)
+    if (!isLaserSim && state.bumpers && state.bumpers.length > 0) {
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide) continue;
+        for (let bi = state.bumpers.length - 1; bi >= 0; bi--) {
+          const bp = state.bumpers[bi];
+          const dx = b.x - bp.x;
+          const dy = b.y - bp.y;
+          const minD = b.r + bp.r;
+          if (Math.abs(dx) >= minD || Math.abs(dy) >= minD) continue;
+          const d = Math.hypot(dx, dy);
+          if (d < minD) {
+            const nx = d > 0.001 ? dx / d : 1;
+            const ny = d > 0.001 ? dy / d : 0;
+            b.x = bp.x + nx * (minD + 0.8);
+            b.y = bp.y + ny * (minD + 0.8);
+            const vn = b.vx * nx + b.vy * ny;
+            if (vn < 0) {
+              b.vx -= 2 * vn * nx;
+              b.vy -= 2 * vn * ny;
+            }
+            const curSp = Math.hypot(b.vx, b.vy);
+            const targetSp = Math.min(CONST.MAX_BALL_SPEED, Math.max(CONST.BUMPER_MIN_SPEED, curSp * CONST.BUMPER_BOUNCE_MUL));
+            if (curSp > 0.1) {
+              b.vx = (b.vx / curSp) * targetSp;
+              b.vy = (b.vy / curSp) * targetSp;
+            } else {
+              b.vx = nx * targetSp;
+              b.vy = ny * targetSp;
+            }
+            clampBallSpeed(b);
+            if ((b.bumperCooldown || 0) <= 0) {
+              b.bumperCooldown = 0.08;
+              bp.usesLeft--;
+              emit(events, { type: 'bumper_hit', x: bp.x, y: bp.y, usesLeft: bp.usesLeft });
+              if (bp.usesLeft <= 0) {
+                state.bumpers.splice(bi, 1);
+                emit(events, { type: 'terrain_expired', kind: 'bumper', x: bp.x, y: bp.y });
+                addLog(state, events, 'sys', '🟣 一根【三维弹珠柱】撞满 5 次爆裂消失！');
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4c. Shadow Clone Phantom Cue Balls (影分身之术 — 2 independent phantom cue balls, zero scratch foul!)
+    if (state.phantomCues && state.phantomCues.length > 0) {
+      for (const pc of state.phantomCues) {
+        if (pc.dead) continue;
+        pc.x += pc.vx * subScale;
+        pc.y += pc.vy * subScale;
+
+        // Pocket vanish (no scratch!)
+        for (const p of livePockets) {
+          if (Math.hypot(pc.x - p.x, pc.y - p.y) < getPocketCaptureRadius(state, p)) {
+            pc.dead = true;
+            emit(events, { type: 'phantom_vanish', x: p.x, y: p.y });
+            break;
+          }
+        }
+        if (pc.dead) continue;
+
+        // Rail bounce
+        if (pc.x - pc.r < bounds.left) {
+          pc.x = bounds.left + pc.r;
+          if (pc.vx < 0) pc.vx = -pc.vx * railRestitution;
+        } else if (pc.x + pc.r > bounds.right) {
+          pc.x = bounds.right - pc.r;
+          if (pc.vx > 0) pc.vx = -pc.vx * railRestitution;
+        }
+        if (pc.y - pc.r < bounds.top) {
+          pc.y = bounds.top + pc.r;
+          if (pc.vy < 0) pc.vy = -pc.vy * railRestitution;
+        } else if (pc.y + pc.r > bounds.bottom) {
+          pc.y = bounds.bottom - pc.r;
+          if (pc.vy > 0) pc.vy = -pc.vy * railRestitution;
+        }
+
+        // Bumper bounce
+        if (state.bumpers && state.bumpers.length > 0) {
+          for (let bi = state.bumpers.length - 1; bi >= 0; bi--) {
+            const bp = state.bumpers[bi];
+            const dx = pc.x - bp.x;
+            const dy = pc.y - bp.y;
+            const minD = pc.r + bp.r;
+            if (Math.abs(dx) >= minD || Math.abs(dy) >= minD) continue;
+            const d = Math.hypot(dx, dy);
+            if (d < minD) {
+              const nx = d > 0.001 ? dx / d : 1;
+              const ny = d > 0.001 ? dy / d : 0;
+              pc.x = bp.x + nx * (minD + 0.8);
+              pc.y = bp.y + ny * (minD + 0.8);
+              const vn = pc.vx * nx + pc.vy * ny;
+              if (vn < 0) {
+                pc.vx -= 2 * vn * nx;
+                pc.vy -= 2 * vn * ny;
+              }
+              const curSp = Math.hypot(pc.vx, pc.vy) || 1;
+              const targetSp = Math.min(CONST.MAX_BALL_SPEED, Math.max(CONST.BUMPER_MIN_SPEED, curSp * CONST.BUMPER_BOUNCE_MUL));
+              pc.vx = (pc.vx / curSp) * targetSp;
+              pc.vy = (pc.vy / curSp) * targetSp;
+            }
+          }
+        }
+
+        // Collide with non-cue balls
+        for (const b of balls) {
+          if (b.pocketed || b.overpassRide || b.type === 'cue') continue;
+          const dx = b.x - pc.x;
+          const dy = b.y - pc.y;
+          const minD = pc.r + b.r;
+          if (Math.abs(dx) >= minD || Math.abs(dy) >= minD) continue;
+          const d = Math.hypot(dx, dy);
+          if (d < minD) {
+            const nx = d > 0.001 ? dx / d : 1;
+            const ny = d > 0.001 ? dy / d : 0;
+            const overlap = minD - d;
+            pc.x -= nx * overlap * 0.5;
+            pc.y -= ny * overlap * 0.5;
+            b.x += nx * overlap * 0.5;
+            b.y += ny * overlap * 0.5;
+            const rvx = b.vx - pc.vx;
+            const rvy = b.vy - pc.vy;
+            const vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              const invB = 1 / getBallMass(state, b);
+              const jImp = (-(1 + ballRestitution) * vn) / (1 + invB);
+              pc.vx -= jImp * nx;
+              pc.vy -= jImp * ny;
+              b.vx += jImp * invB * nx;
+              b.vy += jImp * invB * ny;
+              clampBallSpeed(b);
+              if (!clackEmittedThisTick) {
+                clackEmittedThisTick = true;
+                emit(events, { type: 'ball_clack', intensity: Math.min(1, Math.abs(vn) / 18), shake: 0 });
+              }
+            }
+          }
         }
       }
     }
@@ -862,23 +1141,29 @@ export function stepPhysicsTick(state, events) {
             if (a.type === 'cue' && b.type !== 'cue') { cue = a; obj = b; }
             else if (b.type === 'cue' && a.type !== 'cue') { cue = b; obj = a; }
 
-            // Capture pre-collision incoming cue vector for Big Shovel!
+            // Capture pre-collision incoming cue vector for First-Impact Cue Cards!
             let shouldTriggerShovel = false;
-            let shovelUx = 1;
-            let shovelUy = 0;
-            let shovelSpeed = 20;
-            let shovelHitX = 0;
-            let shovelHitY = 0;
+            let shouldTriggerBrake = false;
+            let shouldTriggerTwin = false;
+            let shouldTriggerMagnet = false;
+            let inUx = 1;
+            let inUy = 0;
+            let inSpeed = 20;
+            let impactX = 0;
+            let impactY = 0;
 
             if (cue && obj && state.simMode === 'shot' && tracker.firstHitBall === null) {
               const curCueSp = Math.hypot(cue.vx, cue.vy);
-              if (state.activeCueCard === 'cue_shovel' && !tracker.shovelTriggered && curCueSp > 0.5) {
-                shouldTriggerShovel = true;
-                shovelUx = cue.vx / curCueSp;
-                shovelUy = cue.vy / curCueSp;
-                shovelSpeed = curCueSp;
-                shovelHitX = (cue.x + obj.x) * 0.5;
-                shovelHitY = (cue.y + obj.y) * 0.5;
+              if (curCueSp > 0.5) {
+                inUx = cue.vx / curCueSp;
+                inUy = cue.vy / curCueSp;
+                inSpeed = curCueSp;
+                impactX = (cue.x + obj.x) * 0.5;
+                impactY = (cue.y + obj.y) * 0.5;
+                if (state.activeCueCard === 'cue_shovel' && !tracker.shovelTriggered) shouldTriggerShovel = true;
+                if (state.activeCueCard === 'cue_brake' && !tracker.brakeTriggered) shouldTriggerBrake = true;
+                if (state.activeCueCard === 'cue_twin' && !tracker.twinTriggered) shouldTriggerTwin = true;
+                if (state.activeCueCard === 'cue_magnet' && !tracker.magnetTriggered) shouldTriggerMagnet = true;
               }
 
               const swapped = tryTriggerSecretSwap(state, events, cue, obj);
@@ -920,7 +1205,7 @@ export function stepPhysicsTick(state, events) {
             if (velAlongNormal < 0) {
               if (pA.type === 'eight') pA.timidFleeTimer = 0;
               if (pB.type === 'eight') pB.timidFleeTimer = 0;
-              const jImp = (-(1 + CONST.BALL_RESTITUTION) * velAlongNormal) / sumInv;
+              const jImp = (-(1 + ballRestitution) * velAlongNormal) / sumInv;
               pA.vx -= jImp * invA * nx;
               pA.vy -= jImp * invA * ny;
               pB.vx += jImp * invB * nx;
@@ -939,7 +1224,49 @@ export function stepPhysicsTick(state, events) {
             }
 
             if (shouldTriggerShovel) {
-              triggerShovelImpactBlast(state, events, shovelHitX, shovelHitY, shovelUx, shovelUy, shovelSpeed, obj);
+              triggerShovelImpactBlast(state, events, impactX, impactY, inUx, inUy, inSpeed, obj);
+            }
+            if (shouldTriggerBrake && cue) {
+              tracker.brakeTriggered = true;
+              cue.vx = 0;
+              cue.vy = 0;
+              clearCueSpin(cue);
+              emit(events, { type: 'cue_brake_stop', x: cue.x, y: cue.y });
+              addLog(state, events, state.turn, '🛑 【科目二急刹】触发！白球首撞后原地刹死！');
+            }
+            if (shouldTriggerTwin) {
+              tracker.twinTriggered = true;
+              const baseAng = Math.atan2(inUy, inUx);
+              const twinSp = Math.max(15, Math.min(CONST.MAX_BALL_SPEED * 0.86, inSpeed * 0.92));
+              if (!state.phantomCues) state.phantomCues = [];
+              for (const sign of [-1, 1]) {
+                const ang = baseAng + sign * 0.56; // ±32° twin shadow clones!
+                const px = Math.max(bounds.left + CONST.BALL_R + 4, Math.min(bounds.right - CONST.BALL_R - 4, impactX + Math.cos(ang) * 14));
+                const py = Math.max(bounds.top + CONST.BALL_R + 4, Math.min(bounds.bottom - CONST.BALL_R - 4, impactY + Math.sin(ang) * 14));
+                state.phantomCues.push({
+                  id: state.nextEffectId++,
+                  x: px,
+                  y: py,
+                  vx: Math.cos(ang) * twinSp,
+                  vy: Math.sin(ang) * twinSp,
+                  r: CONST.BALL_R,
+                  life: 4.2,
+                  dead: false,
+                });
+              }
+              emit(events, { type: 'twin_spawn', x: impactX, y: impactY, count: 2 });
+              addLog(state, events, state.turn, '👥 【影分身之术】首撞分裂出 2 颗幻影白球左右包抄冲撞！');
+            }
+            if (shouldTriggerMagnet) {
+              tracker.magnetTriggered = true;
+              tracker.magnetPulse = {
+                x: impactX,
+                y: impactY,
+                radius: CONST.MAGNET_PULSE_R,
+                timeLeft: CONST.MAGNET_PULSE_DURATION,
+              };
+              emit(events, { type: 'magnet_pulse', x: impactX, y: impactY, r: CONST.MAGNET_PULSE_R });
+              addLog(state, events, state.turn, '🧲 【爱的魔力吸】引爆强磁脉冲，周围目标球奔向近袋！');
             }
           }
         }
@@ -948,8 +1275,35 @@ export function stepPhysicsTick(state, events) {
   }
 
   // 6. Rolling Friction & Clean Anti-Deadlock Stop Check
-  let anyMoving = !!(state.snowball && state.snowball.active);
+  let anyMoving = !!(
+    (state.snowball && state.snowball.active) ||
+    (state.tableQuake && state.tableQuake.active) ||
+    (state.gravityWell && state.gravityWell.active) ||
+    (tracker.magnetPulse && tracker.magnetPulse.timeLeft > 0)
+  );
   const overtimeBrake = tracker.simElapsed > 8.5 ? 0.92 : 1.0;
+
+  // Phantom cue balls friction & lifetime cleanup
+  if (state.phantomCues && state.phantomCues.length > 0) {
+    for (const pc of state.phantomCues) {
+      if (pc.dead) continue;
+      pc.life -= dtSec;
+      const sp = Math.hypot(pc.vx, pc.vy);
+      const mul = (state.iceTableTurn ? CONST.ICE_FRICTION_MUL : CONST.FRICTION_MUL) * overtimeBrake;
+      const lin = state.iceTableTurn ? CONST.ICE_FRICTION_LIN : CONST.FRICTION_LIN;
+      const nsp = Math.max(0, sp * mul - lin);
+      if (nsp < 0.35 || pc.life <= 0 || tracker.simElapsed > 12.0) {
+        pc.dead = true;
+        emit(events, { type: 'phantom_vanish', x: pc.x, y: pc.y });
+      } else {
+        const ratio = nsp / (sp || 1);
+        pc.vx *= ratio;
+        pc.vy *= ratio;
+        anyMoving = true;
+      }
+    }
+    state.phantomCues = state.phantomCues.filter(pc => !pc.dead);
+  }
 
   for (const b of balls) {
     if (b.pocketed) continue;
@@ -966,8 +1320,18 @@ export function stepPhysicsTick(state, events) {
 
     // Only apply pure rolling resistance when already rolling (sliding uses Han-2005 SLIDE_FRICTION_A!)
     const isRolling = slipSpeed <= S.ROLL_EPS * 1.2;
-    const mul = (isRolling ? CONST.FRICTION_MUL : 0.996) * overtimeBrake;
-    const lin = isRolling ? CONST.FRICTION_LIN : 0.004;
+    const baseMul = state.iceTableTurn
+      ? CONST.ICE_FRICTION_MUL
+      : superBounceActive
+        ? 0.994
+        : CONST.FRICTION_MUL;
+    const baseLin = state.iceTableTurn
+      ? CONST.ICE_FRICTION_LIN
+      : superBounceActive
+        ? 0.008
+        : CONST.FRICTION_LIN;
+    const mul = (isRolling ? baseMul : 0.996) * overtimeBrake;
+    const lin = isRolling ? baseLin : 0.004;
     const newSp = Math.max(0, sp * mul - lin);
 
     if ((newSp < CONST.MIN_STOP_SPEED && !activeSpinPull) || tracker.simElapsed > 13.0) {

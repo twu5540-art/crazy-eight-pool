@@ -1,171 +1,243 @@
-// 26 Redesigned Skill Cards (2 copies each = 52-card deck) + Pure State Query Helpers
+// 38 Skill Cards (2 copies each = 76-card deck) + Pure State Query Helpers
 import { CONST } from './constants.js';
 
 export const CARD_DEFS = [
-  // 【一、物理玩具与改桌系（6张）】
+  // 【一、物理玩具与改桌系（13张）】
   {
-    id: 'overpass', name: '高架快车道', cost: 4, category: 'toy', catLabel: '物理改桌',
+    id: 'ice_table', name: '冰雪大世界', cost: 1, category: 'toy', catLabel: '物理改桌',
+    target: 'none', icon: '❄️', requiresFaction: false,
+    shortDesc: '本回合台面结冰极滑 + 抽1牌',
+    fullDesc: '抽1张牌；本回合台呢结冰，滚阻骤降70%，所有球像冰壶一样超远滑行。',
+  },
+  {
+    id: 'wind_gust', name: '仙气吹一口', cost: 1, category: 'toy', catLabel: '物理玩具',
+    target: 'wind_gust', icon: '💨', requiresFaction: false,
+    shortDesc: '轻吹推开附近球 + 抽1牌',
+    fullDesc: '抽1张牌；选点吹出一股气浪，轻轻推开周围125px内的球（可解贴库或吹歪袋口球）。',
+  },
+  {
+    id: 'overpass', name: '高架快车道', cost: 3, category: 'toy', catLabel: '物理改桌',
     target: 'overpass', icon: '🛣️', requiresFaction: false,
-    shortDesc: '架单向高架直通球袋 · 耐久3次',
-    fullDesc: '选空位(入口)与1个球袋(出口)架设单向高架轨（耐久3次，全场上限2条）：球入入口无视障碍加速直冲出口球袋！',
-  },
-  {
-    id: 'mole_holes', name: '老鼠打洞', cost: 4, category: 'toy', catLabel: '物理改桌',
-    target: 'none', icon: '🐹', requiresFaction: false,
-    shortDesc: '空位钻3个合法地洞 · 每洞2次',
-    fullDesc: '在远离现有球的空位钻出3个临时地洞（每洞吞2球后填平，全场上限4洞），视作完全合法球袋。',
-  },
-  {
-    id: 'snowball', name: '暴走雪球', cost: 5, category: 'toy', catLabel: '物理玩具',
-    target: 'snowball', icon: '☃️', requiresFaction: false,
-    shortDesc: '不耗杆权 · 滚出越撞越大雪球',
-    fullDesc: '不消耗出杆权！从白球放出自动弹射大雪球，越撞越大暴力散堆约3秒融化（雪球进袋不算洗袋）。',
+    shortDesc: '架单向高架直通球袋（3耐久）',
+    fullDesc: '选空位入口与1个球袋出口架设高架（耐久3球，上限2条）：球滚入入口无视障碍直冲出口袋！',
   },
   {
     id: 'shrink_table', name: '缩地成寸', cost: 3, category: 'toy', catLabel: '物理改桌',
     target: 'none', icon: '📐', requiresFaction: false,
-    shortDesc: '球桌向内骤缩22% · 持续3轮',
-    fullDesc: '有效库边与6袋向内骤缩22%（持续3轮），越界球平滑推入新边界解重叠，不误判进袋。',
-  },
-  {
-    id: 'black_hole_party', name: '黑洞狂欢', cost: 4, category: 'toy', catLabel: '物理改桌',
-    target: 'none', icon: '🌀', requiresFaction: false,
-    shortDesc: '本回合全袋口翻倍 + 强力吸附',
-    fullDesc: '本回合所有球袋（含地洞）判定半径翻倍并产生强力吸力（白球、黑8、金球、膨胀球均会被吸）。',
+    shortDesc: '球桌缩小22%（3轮）',
+    fullDesc: '有效库边与6袋向内骤缩22%（持续3轮），越界球自动平滑推入新边界。',
   },
   {
     id: 'portal_pockets', name: '传送球袋', cost: 3, category: 'toy', catLabel: '物理玩具',
     target: 'portal', icon: '🚪', requiresFaction: false,
-    shortDesc: '连通2袋(3轮) · 安全偏折喷出',
-    fullDesc: '选2个不同球袋建双向传送门（持续3轮）：进袋不计进袋，而是自动避开其他袋口安全偏折喷回台面！',
+    shortDesc: '连通2袋双向喷出（3轮）',
+    fullDesc: '连通2个不同球袋（持续3轮）：进袋不计进袋，而是避开其他袋口安全喷回台面。',
+  },
+  {
+    id: 'pinball_bumpers', name: '三维弹珠柱', cost: 3, category: 'toy', catLabel: '物理改桌',
+    target: 'none', icon: '🟣', requiresFaction: false,
+    shortDesc: '立2根弹珠柱（5耐久）',
+    fullDesc: '在空位立起2根高弹街机弹珠柱（每根耐撞5次，全场上限3根），球撞上瞬间被强力弹飞！',
+  },
+  {
+    id: 'table_sweep', name: '保安大扫除', cost: 3, category: 'toy', catLabel: '拆迁反制',
+    target: 'none', icon: '🧹', requiresFaction: false,
+    shortDesc: '清场所有机关异常 + 抽牌',
+    fullDesc: '拆光全场所有地洞、高架、传送袋、弹珠柱与缩地/胆小黑8/膨胀/黑洞/冰面（不拆暗谋），每清1项抽1牌（保底1张，上限3张）。',
+  },
+  {
+    id: 'super_bounce', name: '弹力球狂欢', cost: 3, category: 'toy', catLabel: '物理狂欢',
+    target: 'none', icon: '🏀', requiresFaction: false,
+    shortDesc: '本杆全桌超弹乱撞',
+    fullDesc: '需有出杆权：本杆前4.5秒全桌库边与球体弹性暴增、阻力减半，满桌乒乓疯狂弹射！',
+  },
+  {
+    id: 'mole_holes', name: '老鼠打洞', cost: 4, category: 'toy', catLabel: '物理改桌',
+    target: 'none', icon: '🐹', requiresFaction: false,
+    shortDesc: '空位钻3个合法地洞（各2耐久）',
+    fullDesc: '在空位钻出3个临时地洞（每洞吞2球填平，上限4洞），视作完全合法球袋。',
+  },
+  {
+    id: 'black_hole_party', name: '黑洞狂欢', cost: 4, category: 'toy', catLabel: '物理改桌',
+    target: 'none', icon: '🌀', requiresFaction: false,
+    shortDesc: '本回合全袋翻倍强吸',
+    fullDesc: '本回合所有球袋（含地洞）捕获半径翻倍并产生强力吸力（白球/黑8/金球/膨胀球全吸）。',
+  },
+  {
+    id: 'snowball', name: '暴走雪球', cost: 5, category: 'toy', catLabel: '物理玩具',
+    target: 'snowball', icon: '☃️', requiresFaction: false,
+    shortDesc: '滚出越撞越大的雪球',
+    fullDesc: '从白球放出自动弹射雪球，越撞越大暴力散堆约3秒融化（雪球进袋不算洗袋）。',
+  },
+  {
+    id: 'table_quake', name: '掀桌大地震', cost: 6, category: 'toy', catLabel: '物理大招',
+    target: 'table_quake', icon: '🌋', requiresFaction: false,
+    shortDesc: '选方向倾斜震动全桌',
+    fullDesc: '选择倾斜方向，全桌剧烈震动倾斜约1.5秒，全场所有球同步朝该方向滚冲碰撞！',
+  },
+  {
+    id: 'gravity_well', name: '地爆天星', cost: 6, category: 'toy', catLabel: '物理大招',
+    target: 'gravity_well', icon: '🌌', requiresFaction: false,
+    shortDesc: '先强吸聚球，再炸散四周',
+    fullDesc: '选点生成引力核心：先0.85秒强力吸拢周围265px群球成团，随后轰然星爆高速炸向四周！',
   },
 
-  // 【二、球数暴走与规则掀桌系（5张；原套娃诅咒已移入暗谋系）】
+  // 【二、球数暴走与规则掀桌系（6张）】
+  {
+    id: 'blind_box', name: '盲盒赌局', cost: 4, category: 'chaos', catLabel: '规则掀桌',
+    target: 'none', icon: '🎁', requiresFaction: false,
+    shortDesc: '全场彩球套?壳洗牌（2回合）',
+    fullDesc: '所有彩球与黑8套?黑壳并随机换位（2回合免首碰错球犯规），进袋瞬间揭晓真身！',
+  },
   {
     id: 'airdrop_balls', name: '空投球雨', cost: 5, category: 'chaos', catLabel: '球数暴走',
     target: 'none', icon: '🪂', requiresFaction: true,
-    shortDesc: '桌心天降 5 颗敌方★球',
-    fullDesc: '定花色后可用：无视进袋数，直接在桌心附近空位空投5颗全新敌方彩球(标注★)，强行打断对手赛点！',
+    shortDesc: '天降5颗敌方★球',
+    fullDesc: '定花色后可用：在桌心空投5颗敌方★彩球，强行打断对手赛点！',
   },
   {
     id: 'paint_bomb', name: '油漆炸弹', cost: 5, category: 'chaos', catLabel: '规则掀桌',
     target: 'paint_bomb', icon: '🎨', requiresFaction: true,
-    shortDesc: '圈内己球永久刷漆 → 变敌球',
-    fullDesc: '定花色后可用：点击台面投掷大半径油漆弹，将圈内所有己方彩球永久刷漆转为敌方彩球（忽略黑8、白球与金球）。',
-  },
-  {
-    id: 'blind_box', name: '盲盒赌局', cost: 4, category: 'chaos', catLabel: '规则掀桌',
-    target: 'none', icon: '🎁', requiresFaction: false,
-    shortDesc: '全场彩球套?壳洗牌 · 2回合',
-    fullDesc: '所有彩球与黑8套上?黑壳并随机换位（持续2个行动回合，免首碰错球犯规），进袋瞬间先翻开真身！',
+    shortDesc: '圈内己球永久刷成敌球',
+    fullDesc: '定花色后可用：投掷大油漆弹，将圈内所有己方彩球永久刷漆变为敌球（忽略黑8/白球/金球）。',
   },
   {
     id: 'swap_factions', name: '乾坤大挪移', cost: 8, category: 'chaos', catLabel: '规则掀桌',
     target: 'none', icon: '☯️', requiresFaction: true,
-    shortDesc: '永久互换双方阵营（纯色⇄花色）',
-    fullDesc: '定花色后可用：永久互换你与对手的阵营归属（纯色 ⇄ 花色），界面标识与剩余彩球实时对调！',
+    shortDesc: '永久互换双方花色',
+    fullDesc: '定花色后可用：永久互换你与对手的阵营归属（纯色 ⇄ 花色）。',
   },
   {
     id: 'wash_hands', name: '金盆洗手', cost: 9, category: 'chaos', catLabel: '终极掀桌',
     target: 'none', icon: '🧼', requiresFaction: true,
-    shortDesc: '全己球刷敌进赛点 · 送敌大补偿',
-    fullDesc: '定花色且本回合未击球时可用：失去出杆权并解锁结束回合，全部己球刷漆变敌球！送对手自由球+抽2牌+下轮全牌-2费。',
+    shortDesc: '全己球刷敌进赛点 · 补偿对手',
+    fullDesc: '定花色且本回合未击球时可用：失去出杆权，全部己球刷成敌球进赛点！送对手自由球+抽2牌+下轮全牌-2费。',
+  },
+  {
+    id: 'chaos_lottery', name: '疯癫大乐透', cost: 10, category: 'chaos', catLabel: '神话狂欢',
+    target: 'none', icon: '🎰', requiresFaction: false,
+    shortDesc: '随机释放5张不重复卡牌',
+    fullDesc: '10费终极狂欢！从当前合法卡池随机抽取5张不重复卡牌免费释放（自动合法选点，最多含1发物理大招压轴）！',
   },
 
-  // 【三、万宁离谱杆法与搞心态系（5张）】
+  // 【三、万宁离谱杆法与搞心态系（9张）】
   {
-    id: 'cue_shovel', name: '万宁大铁锹', cost: 4, category: 'cue', catLabel: '母球形态',
-    target: 'none', icon: '🪓', requiresFaction: false,
-    shortDesc: '母球：首撞点炸开扇形铲飞群球',
-    fullDesc: '母球形态：本杆白球首撞第一颗球瞬间，以撞击点沿入射方向炸开宽幅冲击扇形，暴力铲飞范围内群球！',
+    id: 'cue_brake', name: '科目二急刹', cost: 1, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '🛑', requiresFaction: false,
+    shortDesc: '母球撞球刹车 + 抽1牌',
+    fullDesc: '抽1张牌；本杆白球首撞第一颗球传完动量后，原地瞬间刹死清零速度与自旋，防洗袋神技！',
+  },
+  {
+    id: 'pickpocket', name: '空手套白狼', cost: 2, category: 'troll', catLabel: '搞心态',
+    target: 'none', icon: '🦝', requiresFaction: false,
+    shortDesc: '偷对手随机1张手牌',
+    fullDesc: '对手手牌不为空时可用：直接从对手手中偷走1张随机手牌塞进自己手里！',
   },
   {
     id: 'cue_bowling', name: '巨人保龄球', cost: 3, category: 'cue', catLabel: '母球形态',
     target: 'none', icon: '🎳', requiresFaction: false,
-    shortDesc: '母球：变大2.2倍碾压 · 免普通洗袋',
-    fullDesc: '母球形态：本杆白球膨胀2.2倍巨型重球碾压前行，且无法掉入普通球袋和地洞（黑洞仍吸）。',
+    shortDesc: '母球变巨无霸碾压 · 免普通洗袋',
+    fullDesc: '本杆白球膨胀2.2倍巨型重球碾压前行，且无法掉入普通球袋和地洞（黑洞仍吸）。',
   },
   {
     id: 'timid_eight', name: '胆小黑 8', cost: 3, category: 'troll', catLabel: '搞心态',
     target: 'none', icon: '😱', requiresFaction: false,
-    shortDesc: '2轮：黑8见球就逃避袋（双赛点失效）',
-    fullDesc: '持续2轮：黑8受惊，有球靠近时自动加速逃离并智能避开所有球袋与地洞；当双方均清完彩球同入黑8赛点时，自动解除且不可打出。',
+    shortDesc: '黑8见球就逃避袋（2轮）',
+    fullDesc: '持续2轮：黑8受惊，有球靠近时自动逃跑避袋（双方同入黑8赛点时自动解除且禁打）。',
   },
   {
     id: 'bloat_enemy', name: '暴食膨胀', cost: 3, category: 'troll', catLabel: '搞心态',
     target: 'none', icon: '🎈', requiresFaction: true,
-    shortDesc: '敌球变胖1.4倍 · 卡住普通袋口',
-    fullDesc: '定花色后可用，持续至对手下回合结束：敌方彩球膨胀1.4倍，撞到普通球袋/地洞会安全弹回（仅黑洞可吞）。',
+    shortDesc: '敌球变胖1.4倍卡住袋口',
+    fullDesc: '定花色后可用，持续至对手下回合结束：敌方彩球变胖1.4倍，撞普通袋口/地洞弹回（黑洞仍吸）。',
+  },
+  {
+    id: 'cue_shovel', name: '万宁大铁锹', cost: 4, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '🪓', requiresFaction: false,
+    shortDesc: '首撞炸开扇形铲飞群球',
+    fullDesc: '本杆白球首撞第一颗球瞬间，沿入射方向炸开宽幅冲击扇形，暴力铲飞前方群球！',
+  },
+  {
+    id: 'cue_magnet', name: '爱的魔力吸', cost: 4, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '🧲', requiresFaction: false,
+    shortDesc: '首撞吸周围己球奔向近袋',
+    fullDesc: '本杆白球首撞瞬间引爆0.68秒强磁脉冲，将周围225px内己方彩球与金球强行拉向最近开放球袋！',
+  },
+  {
+    id: 'cue_twin', name: '影分身之术', cost: 5, category: 'cue', catLabel: '母球形态',
+    target: 'none', icon: '👥', requiresFaction: false,
+    shortDesc: '首撞分裂2颗幻影白球冲撞',
+    fullDesc: '本杆白球首撞瞬间向两侧分裂出2颗幻影白球暴力冲撞群球！幻影白球掉袋消散免洗袋，停球即散。',
   },
   {
     id: 'star_laser', name: '歼星激光', cost: 7, category: 'troll', catLabel: '离谱大招',
     target: 'star_laser', icon: '⚡', requiresFaction: true,
-    shortDesc: '拖激光带：收割≤4己球 + 炸飞敌球',
-    fullDesc: '定花色后可用：自由拖动定角度与位置的粗激光带，带内最多4颗己方球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
+    shortDesc: '激光收割≤4己球 + 炸飞敌球',
+    fullDesc: '定花色后可用：拖出粗激光带，带内最多4颗己球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
   },
 
   // 【四、赌场豪赌与公共争夺系（4张）】
   {
     id: 'loan_shark', name: '高利贷', cost: 0, category: 'gamble', catLabel: '赌场豪赌',
     target: 'none', icon: '💸', requiresFaction: false,
-    shortDesc: '+3💎 +1🃏 · 未进己球塞3己球',
-    fullDesc: '立刻+3临时费并抽1牌；若此后至本回合结束未能再打进≥1颗合法目标球（己球/开放台彩球/金球），回合结束桌心塞入3颗己球！',
+    shortDesc: '+3💎 +1🃏 · 未进球塞3己球',
+    fullDesc: '立刻+3临时费并抽1牌；若本回合结束前未再打进≥1颗合法目标球，桌心塞入3颗己球！',
   },
   {
     id: 'roulette_coin', name: '轮盘硬币', cost: 1, category: 'gamble', catLabel: '赌场豪赌',
     target: 'none', icon: '🪙', requiresFaction: false,
-    shortDesc: '50% +4💎+1🃏 / 50% 塞2己球',
-    fullDesc: '抛硬币：正面立刻+4临时费并抽1张牌；反面立刻在桌心凭空刷出2颗己方彩球（未定花色则各刷1颗纯/花）！',
-  },
-  {
-    id: 'call_pocket', name: '叫袋梭哈', cost: 2, category: 'gamble', catLabel: '赌场豪赌',
-    target: 'call_pocket', icon: '🎯', requiresFaction: false,
-    shortDesc: '押1袋：中+4💎+2🃏 / 失送敌+2💎+1🃏',
-    fullDesc: '需有出杆权：选1个袋押注，下一杆有合法己方球（或开放台彩球）落入该袋立刻+4临时费+抽2牌，否则对手下轮+2费+1牌。',
+    shortDesc: '50%+4💎+1🃏 / 50%塞2己球',
+    fullDesc: '抛硬币：正面+4临时费抽1牌；反面桌心立刻刷出2颗己方彩球！',
   },
   {
     id: 'gold_ball', name: '财神金球', cost: 1, category: 'gamble', catLabel: '公共争夺',
     target: 'gold_ball', icon: '🌕', requiresFaction: false,
-    shortDesc: '禁袋区召中立金球 · 进袋+3💎+2🃏',
-    fullDesc: '在远离所有球袋/地洞(≥145px)与白球(≥180px)的空位召唤1颗中立金球（全场上限1颗，可贴库中段，合法目标不计清台）：谁打进袋立刻+3临时费+2牌并返还出杆权！',
+    shortDesc: '召中立金球 · 进袋+3💎+2🃏',
+    fullDesc: '在远离袋口(≥145px)与白球(≥180px)空位召1颗中立金球（合法目标不计清台）：谁打进袋立刻+3费+2牌并连杆！',
+  },
+  {
+    id: 'call_pocket', name: '叫袋梭哈', cost: 2, category: 'gamble', catLabel: '赌场豪赌',
+    target: 'call_pocket', icon: '🎯', requiresFaction: false,
+    shortDesc: '押袋中+4💎+2🃏 / 失送敌+2💎+1🃏',
+    fullDesc: '选1个袋押注，下杆进合法目标球入该袋+4费+2牌，落空则对手下轮+2费+1牌。',
   },
 
-  // 【五、统一 2 费「暗谋（奥秘）」系（6张，含重做后的套娃诅咒！）】
+  // 【五、统一 2 费「暗谋（奥秘）」系（6张）】
   {
     id: 'secret_counter', name: '截胡反制', cost: 2, category: 'secret', catLabel: '暗谋·牌面',
     target: 'none', icon: '🚫', requiresFaction: false, secretKind: 'card', priority: 1,
-    shortDesc: '暗谋：抵消对手下张技能卡',
+    shortDesc: '暗谋：抵消对手下张牌',
     fullDesc: '暗谋：抵消对手打出的下一张技能卡（含暗谋），对手照常扣费。',
   },
   {
     id: 'secret_watch', name: '坐山观虎', cost: 2, category: 'secret', catLabel: '暗谋·牌面',
     target: 'none', icon: '🐯', requiresFaction: false, secretKind: 'card', priority: 2,
-    shortDesc: '暗谋：敌出≥4费牌 → 抽2牌+下轮2💎',
-    fullDesc: '暗谋：对手打出≥4费卡牌时，布雷方立刻抽2张牌且下回合+2临时费。',
+    shortDesc: '暗谋：敌出≥4费牌 → 抽2+下轮2💎',
+    fullDesc: '暗谋：对手打出≥4费卡牌时，布雷方立刻抽2牌且下回合+2临时费。',
   },
   {
     id: 'secret_swap', name: '移花接木', cost: 2, category: 'secret', catLabel: '暗谋·桌面',
     target: 'none', icon: '🎭', requiresFaction: true, secretKind: 'table', priority: 3,
-    shortDesc: '暗谋：敌首撞己球 → 瞬间调包坐标',
-    fullDesc: '定花色后可用暗谋：对手白球首撞其真实己方球瞬间，与布雷方随机彩球互换坐标（保动量、免首碰犯规）。',
+    shortDesc: '暗谋：敌首撞己球 → 调包换位',
+    fullDesc: '定花色后可用暗谋：对手白球首撞其真实己球瞬间，与布雷方随机彩球互换坐标（保动量、免首碰犯规）。',
   },
   {
     id: 'secret_weld', name: '临时焊袋', cost: 2, category: 'secret', catLabel: '暗谋·桌面',
     target: 'none', icon: '🔒', requiresFaction: false, secretKind: 'table', priority: 4,
-    shortDesc: '暗谋：安全弹回敌将进的己球/黑8/金球',
-    fullDesc: '暗谋：对手真实己方球、黑8或中立金球即将落袋瞬间弹出铁板，按安全避袋方向弹回台面！',
+    shortDesc: '暗谋：铁板弹回敌将进的球',
+    fullDesc: '暗谋：对手己球、黑8或金球即将落袋瞬间弹出铁板，按安全方向弹回台面！',
   },
   {
     id: 'secret_matryoshka', name: '套娃诅咒', cost: 2, category: 'secret', catLabel: '暗谋·桌面',
     target: 'none', icon: '🪆', requiresFaction: true, secretKind: 'table', priority: 5,
-    shortDesc: '暗谋：敌进己球 → 桌心爆出2颗敌球',
-    fullDesc: '定花色后可用暗谋：对手合法打进其己方彩球时突然触发，桌心立刻凭空爆出2颗全新敌方★彩球！',
+    shortDesc: '暗谋：敌进己球 → 桌心爆2敌球',
+    fullDesc: '定花色后可用暗谋：对手打进其己方彩球时触发，桌心立刻爆出2颗全新敌方★球！',
   },
   {
     id: 'secret_interrupt', name: '顺水推舟', cost: 2, category: 'secret', catLabel: '暗谋·桌面',
     target: 'none', icon: '🛑', requiresFaction: false, secretKind: 'table', priority: 6,
-    shortDesc: '暗谋：打断对手连杆 + 己方抽1牌',
-    fullDesc: '暗谋：对手合法进球即将返还出杆权连杆时，强行剥夺其出杆权（打断连杆），布雷方抽1牌！',
+    shortDesc: '暗谋：打断对手连杆 + 抽1牌',
+    fullDesc: '暗谋：对手进球即将返还出杆权连杆时，强行打断连杆，布雷方抽1牌！',
   },
 ];
 

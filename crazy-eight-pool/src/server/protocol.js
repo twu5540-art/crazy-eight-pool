@@ -52,11 +52,33 @@ export function encodeCompactFrame(state, serverTimeMs, seq) {
     ];
   }
 
+  let pc = null;
+  if (state.phantomCues && state.phantomCues.length > 0) {
+    pc = state.phantomCues.map(p => [
+      p.id,
+      Math.round(p.x * 10),
+      Math.round(p.y * 10),
+      Math.round((p.r || 12.5) * 10),
+    ]);
+  }
+
+  let gw = null;
+  if (state.gravityWell && state.gravityWell.active) {
+    gw = [
+      Math.round(state.gravityWell.x * 10),
+      Math.round(state.gravityWell.y * 10),
+      Math.round(Math.max(0, state.gravityWell.timeLeft) * 100),
+      Math.round((state.gravityWell.maxTime || 0.85) * 100),
+    ];
+  }
+
   return {
     t: Math.round(serverTimeMs),
     seq,
     b,
     sb,
+    pc,
+    gw,
   };
 }
 
@@ -89,10 +111,33 @@ export function decodeCompactFrame(frame) {
       rot: frame.sb[3] / 100,
     };
   }
+  const pc = [];
+  if (frame && Array.isArray(frame.pc)) {
+    for (const row of frame.pc) {
+      pc.push({
+        id: row[0],
+        x: row[1] / 10,
+        y: row[2] / 10,
+        r: row[3] / 10,
+      });
+    }
+  }
+  let gw = null;
+  if (frame && Array.isArray(frame.gw)) {
+    gw = {
+      active: true,
+      x: frame.gw[0] / 10,
+      y: frame.gw[1] / 10,
+      timeLeft: frame.gw[2] / 100,
+      maxTime: frame.gw[3] / 100,
+    };
+  }
   return {
     t: frame.t,
     seq: frame.seq,
     balls,
     sb,
+    pc,
+    gw,
   };
 }

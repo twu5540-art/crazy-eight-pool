@@ -233,7 +233,16 @@ export function createTableRenderer(canvas) {
 
     // Active Cue Form aura
     if (b.type === 'cue' && state.activeCueCard) {
-      const col = state.activeCueCard === 'cue_shovel' ? '#fbbf24' : '#a78bfa';
+      const col =
+        state.activeCueCard === 'cue_shovel'
+          ? '#fbbf24'
+          : state.activeCueCard === 'cue_brake'
+            ? '#fb923c'
+            : state.activeCueCard === 'cue_twin'
+              ? '#22d3ee'
+              : state.activeCueCard === 'cue_magnet'
+                ? '#f472b6'
+                : '#a78bfa';
       ctx.beginPath();
       ctx.arc(bx, by, drawR + 5 + Math.sin(animTime * 9) * 2, 0, Math.PI * 2);
       ctx.strokeStyle = col;
@@ -576,6 +585,72 @@ export function createTableRenderer(canvas) {
         });
       }
       ctx.restore();
+    } else if (cid === 'wind_gust') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, CONST.WIND_GUST_R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.14)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.setLineDash([7, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Outward gust arrows
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + animTime * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(mouseX + Math.cos(a) * 18, mouseY + Math.sin(a) * 18);
+        ctx.lineTo(mouseX + Math.cos(a) * (CONST.WIND_GUST_R * 0.72), mouseY + Math.sin(a) * (CONST.WIND_GUST_R * 0.72));
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (cid === 'gravity_well') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, CONST.GRAVITY_PULL_R, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.13)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#c084fc';
+      ctx.setLineDash([10, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(mouseX, mouseY, 22 + Math.sin(animTime * 7) * 3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(88, 28, 135, 0.72)';
+      ctx.fill();
+      ctx.strokeStyle = '#f0abfc';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+    } else if (cid === 'table_quake') {
+      const dx = mouseX - CONST.TABLE_CX;
+      const dy = mouseY - CONST.TABLE_CY;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len;
+      const uy = dy / len;
+      const ang = Math.atan2(uy, ux);
+      ctx.save();
+      ctx.translate(CONST.TABLE_CX, CONST.TABLE_CY);
+      ctx.rotate(ang);
+      ctx.strokeStyle = '#fb923c';
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.35)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(-120, 0);
+      ctx.lineTo(130, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(155, 0);
+      ctx.lineTo(115, -24);
+      ctx.lineTo(115, 24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -719,6 +794,62 @@ export function createTableRenderer(canvas) {
       // 1. Parlor Wood Frame & Felt
       drawWoodFrame(state, theme);
 
+      // Ice Table frost sheen (冰雪大世界)
+      if (state.iceTableTurn) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.fillRect(bounds.left, bounds.top, bounds.width, bounds.height);
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.25)';
+        ctx.lineWidth = 2;
+        for (let i = -2; i < 12; i++) {
+          const sx = bounds.left + i * 95 + ((animTime * 22) % 95);
+          ctx.beginPath();
+          ctx.moveTo(sx, bounds.top);
+          ctx.lineTo(sx - 65, bounds.bottom);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(bounds.left + 2, bounds.top + 2, bounds.width - 4, bounds.height - 4);
+        ctx.restore();
+      }
+
+      // Super Bounce neon rail glow (弹力球狂欢)
+      if (state.superBounceTurn) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${0.55 + Math.sin(animTime * 11) * 0.3})`;
+        ctx.lineWidth = 5;
+        ctx.strokeRect(bounds.left + 2, bounds.top + 2, bounds.width - 4, bounds.height - 4);
+        ctx.restore();
+      }
+
+      // Active Table Quake tilt flow arrows (掀桌大地震)
+      if (state.tableQuake && state.tableQuake.active) {
+        const q = state.tableQuake;
+        const ang = Math.atan2(q.uy, q.ux);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(bounds.left, bounds.top, bounds.width, bounds.height);
+        ctx.clip();
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.12)';
+        ctx.fillRect(bounds.left, bounds.top, bounds.width, bounds.height);
+        ctx.translate(CONST.TABLE_CX, CONST.TABLE_CY);
+        ctx.rotate(ang);
+        ctx.strokeStyle = 'rgba(253, 186, 116, 0.55)';
+        ctx.lineWidth = 4;
+        const shift = (animTime * 280) % 120;
+        for (let x = -420 + shift; x <= 420; x += 120) {
+          for (const y of [-110, 0, 110]) {
+            ctx.beginPath();
+            ctx.moveTo(x - 16, y - 16);
+            ctx.lineTo(x + 8, y);
+            ctx.lineTo(x - 16, y + 16);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
       // Shrunk table overlay
       if (bounds.shrunk) {
         ctx.save();
@@ -840,6 +971,68 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
 
+      // 4b. Pinball Bumpers (三维弹珠柱)
+      if (state.bumpers && state.bumpers.length > 0) {
+        for (const bp of state.bumpers) {
+          ctx.save();
+          const pulse = Math.sin(animTime * 8 + bp.id) * 2;
+          const halo = ctx.createRadialGradient(bp.x, bp.y, bp.r * 0.4, bp.x, bp.y, bp.r + 12);
+          halo.addColorStop(0, 'rgba(232, 121, 249, 0.55)');
+          halo.addColorStop(1, 'rgba(232, 121, 249, 0)');
+          ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r + 12, 0, Math.PI * 2);
+          ctx.fillStyle = halo; ctx.fill();
+
+          const core = ctx.createRadialGradient(bp.x - 4, bp.y - 4, 2, bp.x, bp.y, bp.r);
+          core.addColorStop(0, '#fdf4ff');
+          core.addColorStop(0.5, '#d946ef');
+          core.addColorStop(1, '#581c87');
+          ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2);
+          ctx.fillStyle = core; ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#22d3ee';
+          ctx.stroke();
+
+          ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r * 0.45 + pulse * 0.35, 0, Math.PI * 2);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill();
+          drawBadge(bp.x + 15, bp.y - 15, `×${bp.usesLeft}`, '#e879f9');
+          ctx.restore();
+        }
+      }
+
+      // 4c. Active Gravity Well Implosion Vortex (地爆天星)
+      if (state.gravityWell && state.gravityWell.active) {
+        const gw = state.gravityWell;
+        const ratio = Math.max(0, Math.min(1, gw.timeLeft / (gw.maxTime || 0.85)));
+        ctx.save();
+        const vg = ctx.createRadialGradient(gw.x, gw.y, 6, gw.x, gw.y, CONST.GRAVITY_PULL_R);
+        vg.addColorStop(0, 'rgba(240, 171, 252, 0.85)');
+        vg.addColorStop(0.25, 'rgba(126, 34, 206, 0.48)');
+        vg.addColorStop(1, 'rgba(88, 28, 135, 0)');
+        ctx.beginPath(); ctx.arc(gw.x, gw.y, CONST.GRAVITY_PULL_R, 0, Math.PI * 2);
+        ctx.fillStyle = vg; ctx.fill();
+
+        // Shrinking collapse ring
+        ctx.translate(gw.x, gw.y);
+        ctx.rotate(animTime * 5.2);
+        ctx.beginPath();
+        ctx.arc(0, 0, 18 + ratio * (CONST.GRAVITY_PULL_R - 18), 0, Math.PI * 2);
+        ctx.strokeStyle = '#f0abfc';
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([14, 10]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 16 + (1 - ratio) * 14, 0, Math.PI * 2);
+        ctx.fillStyle = '#090214';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // 5. Targeting Preview
       if (targeting && qqState.mouseInside && !state.privacyCurtain) {
         renderTargetingPreview(state, targeting, qqState.mouseX, qqState.mouseY, bounds, allPockets);
@@ -878,6 +1071,30 @@ export function createTableRenderer(canvas) {
         if (b.pocketed || b.overpassRide) continue;
         if (b.type === 'cue' && state.phase === 'placing' && !targeting && isHumanTurn) continue;
         drawBall(state, b, false);
+      }
+
+      // 7b. Shadow-Clone Phantom Cue Balls (影分身之术)
+      if (state.phantomCues && state.phantomCues.length > 0) {
+        for (const pc of state.phantomCues) {
+          ctx.save();
+          const glow = ctx.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, pc.r + 12);
+          glow.addColorStop(0, 'rgba(34, 211, 238, 0.85)');
+          glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r + 12, 0, Math.PI * 2);
+          ctx.fillStyle = glow; ctx.fill();
+
+          ctx.globalAlpha = 0.84;
+          const g = ctx.createRadialGradient(pc.x - 4, pc.y - 4, 2, pc.x, pc.y, pc.r);
+          g.addColorStop(0, '#ecfeff');
+          g.addColorStop(0.65, '#67e8f9');
+          g.addColorStop(1, '#0891b2');
+          ctx.beginPath(); ctx.arc(pc.x, pc.y, pc.r, 0, Math.PI * 2);
+          ctx.fillStyle = g; ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       // 8. Elevated Overpass Tracks + Riding Balls

@@ -65,6 +65,11 @@ export const CONST = {
   MAX_OVERPASSES: 2,
   MOLE_HOLE_MAX_USES: 2,
   MAX_MOLE_HOLES: 4,
+  BUMPER_R: 16,
+  BUMPER_MAX_USES: 5,
+  MAX_BUMPERS: 3,
+  BUMPER_BOUNCE_MUL: 1.35,
+  BUMPER_MIN_SPEED: 13.5,
   TERRAIN_ROUNDS: 3,
   TIMID_EIGHT_ROUNDS: 2,
 
@@ -83,6 +88,24 @@ export const CONST = {
   TIMID_SENSE_R: 155,
   GOLD_BALL_MIN_CUE_DIST: 180,
   GOLD_BALL_MIN_POCKET_DIST: 145,
+
+  // M3 new physics skills tuning
+  WIND_GUST_R: 125,
+  WIND_GUST_POWER: 7.4,
+  MAGNET_PULSE_R: 225,
+  MAGNET_PULSE_DURATION: 0.68,
+  MAGNET_ACCEL: 0.62,
+  QUAKE_DURATION: 1.45,
+  QUAKE_ACCEL: 0.34,
+  GRAVITY_PULL_DURATION: 0.85,
+  GRAVITY_PULL_R: 265,
+  GRAVITY_PULL_ACCEL: 0.68,
+  GRAVITY_BURST_POWER: 24.0,
+  SUPER_BOUNCE_ACTIVE_SEC: 4.5,
+  SUPER_BALL_RESTITUTION: 1.07,
+  SUPER_RAIL_RESTITUTION: 1.12,
+  ICE_FRICTION_MUL: 0.9965,
+  ICE_FRICTION_LIN: 0.005,
 };
 
 export const SOLID_COLORS = {
@@ -116,15 +139,19 @@ export const EXTRA_PALETTE = [
 ];
 
 export const EMOTES = [
-  { id: 'nice', label: '👏 好球！' },
-  { id: 'troll', label: '😈 搞心态？' },
-  { id: 'sweat', label: '😅 差点洗袋' },
-  { id: 'greedy', label: '🔥 别贪刀了！' },
-  { id: 'gg', label: '🤝 承让了' },
+  { id: 'rush', label: '🐔 肉蛋葱鸡！' },
+  { id: 'hook', label: '🔥 回手掏！' },
+  { id: 'nice', label: '🚀 这波在大气层' },
+  { id: 'troll', label: '🙈 捞的不谈！' },
+  { id: 'calm', label: '😎 问题不大' },
+  { id: 'cook', label: '🍳 下饭操作！' },
+  { id: 'lucky', label: '🍀 纯属蒙的！' },
+  { id: 'unfair', label: '🤯 瓜皮，不讲武德！' },
 ];
 
 export const HITSTOP_DURATIONS = {
   card_played: 1.25,
+  chaos_lottery: 1.55,
   secret_triggered: 1.45,
   eight_shield_bounce: 1.40,
   gold_ball_pocketed: 1.35,
@@ -135,7 +162,11 @@ export function computeHitstopSeconds(events, simActive = true) {
   let total = 0;
   for (const ev of events) {
     if (ev.type === 'card_played') {
-      if (simActive) total += HITSTOP_DURATIONS.card_played;
+      if (simActive) {
+        total += ev.cardId === 'chaos_lottery'
+          ? HITSTOP_DURATIONS.chaos_lottery
+          : HITSTOP_DURATIONS.card_played;
+      }
     } else if (HITSTOP_DURATIONS[ev.type]) {
       total += HITSTOP_DURATIONS[ev.type];
     }

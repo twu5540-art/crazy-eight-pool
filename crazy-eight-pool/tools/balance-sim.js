@@ -79,6 +79,7 @@ function runAiMatches(runs) {
   let p1Wins = 0;
   let p2Wins = 0;
   let timeouts = 0;
+  let softlocks = 0;
   let totalRounds = 0;
   let maxBallsEver = 16;
   let shieldBounces = 0;
@@ -91,13 +92,14 @@ function runAiMatches(runs) {
     const playedInMatch = { p1: new Set(), p2: new Set() };
     let cardsThisStep = 0;
     let safetyActions = 0;
+    let aborted = false;
 
     try {
       while (state.phase !== 'gameover' && state.roundNumber <= 40 && safetyActions < 600) {
         safetyActions++;
         const side = state.turn;
         const cmd = computeNextAiAction(state, side, cardsThisStep);
-        if (!cmd) break;
+        if (!cmd) { aborted = true; break; }
 
         if (cmd.type === 'play_card') {
           const cid = state.sides[side].hand[cmd.handIndex];
@@ -112,7 +114,7 @@ function runAiMatches(runs) {
         } else {
           cardsThisStep = 0;
           const res = applyCommand(state, cmd);
-          if (!res.ok) break;
+          if (!res.ok) { aborted = true; break; }
         }
 
         if (state.phase === 'simulating') {
@@ -136,6 +138,8 @@ function runAiMatches(runs) {
     } else if (state.winner === 'p2') {
       p2Wins++;
       for (const cid of playedInMatch.p2) cardWinPlays[cid]++;
+    } else if (aborted) {
+      softlocks++;
     } else {
       timeouts++;
     }
@@ -146,6 +150,7 @@ function runAiMatches(runs) {
     p1Wins,
     p2Wins,
     timeouts,
+    softlocks,
     crashes,
     avgRounds: totalRounds / runs,
     maxBallsEver,
@@ -166,10 +171,10 @@ for (const c of CARD_DEFS) {
   costBuckets[c.cost] = (costBuckets[c.cost] || 0) + 1;
 }
 console.log('\n[1] 卡池费率分布 (共 ' + CARD_DEFS.length + ' 种 / ' + CARD_DEFS.length * 2 + ' 张):');
-for (let cost = 0; cost <= 9; cost++) {
+for (let cost = 0; cost <= 10; cost++) {
   const n = costBuckets[cost] || 0;
   const bar = '█'.repeat(n * 2) || '· (空档)';
-  console.log(`  ${cost}费: ${String(n).padStart(2)} 种 | ${bar}`);
+  console.log(`  ${String(cost).padStart(2)}费: ${String(n).padStart(2)} 种 | ${bar}`);
 }
 
 // 2. Deal Curve Simulation
@@ -183,7 +188,7 @@ console.log(`  · 前 3 回合费用利用率:   ${dealRes.earlyManaUtilPct.toFi
 // 3. Full AI vs AI Headless Match Simulation
 const matchRes = runAiMatches(MATCH_RUNS);
 console.log(`\n[3] ${matchRes.runs} 局纯引擎 AI vs AI 完整对局压测:`);
-console.log(`  · 胜负分布: P1(先手) ${matchRes.p1Wins} 胜 (${((matchRes.p1Wins / matchRes.runs) * 100).toFixed(1)}%) | P2(后手) ${matchRes.p2Wins} 胜 (${((matchRes.p2Wins / matchRes.runs) * 100).toFixed(1)}%) | 超时(>40轮) ${matchRes.timeouts}`);
+console.log(`  · 胜负分布: P1(先手) ${matchRes.p1Wins} 胜 (${((matchRes.p1Wins / matchRes.runs) * 100).toFixed(1)}%) | P2(后手) ${matchRes.p2Wins} 胜 (${((matchRes.p2Wins / matchRes.runs) * 100).toFixed(1)}%) | 超时(>40轮) ${matchRes.timeouts} | 软锁中断 ${matchRes.softlocks}`);
 console.log(`  · 平均对局轮数: ${matchRes.avgRounds.toFixed(1)} 轮 | 单局最高同屏球数: ${matchRes.maxBallsEver} / 45 | 崩溃数: ${matchRes.crashes}`);
 console.log(`  · 黑 8 未解封护盾触发总计: ${matchRes.shieldBounces} 次 (平均 ${(matchRes.shieldBounces / matchRes.runs).toFixed(2)} 次/局)`);
 
@@ -200,4 +205,4 @@ console.log('  最常打出:', sortedCards.slice(0, 6).map(c => `${c.name}(${c.c
 console.log('  最少打出:', sortedCards.slice(-6).reverse().map(c => `${c.name}(${c.cost}费:${c.plays}次)`).join(' · '));
 console.log(`\n耗时: ${((Date.now() - t0) / 1000).toFixed(2)}s`);
 
-if (matchRes.crashes > 0) process.exit(1);
+if (matchRes.crashes > 0 || matchRes.softlocks > 0) process.exit(1);
