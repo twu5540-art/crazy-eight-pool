@@ -58,4 +58,4 @@
 3. **防对称弹射反向狙击对袋**：【传送球袋】【临时焊袋】及【加农炮】弹回必须走安全避袋偏折向量（避开指向任意袋口/地洞 `±15°` 危险扇区）与可控速度，禁止沿「袋口→桌心」高速反向直弹。
 4. **`Ball3D` 时停动态刷球防崩溃 & 半色球投影**：`freezeSim` 时停期间渲染可能先于 `update()` 读到动态新球，`ball-3d.js` 的 `getQuat()` 与 `update()` 必须双端保证 `quats`/`prevPos` 同步初始化与空值保护；半色球白色极冠走精确半球投影防止背面变全白。
 5. **残局与物理循环防死锁**：【胆小黑 8】双赛点自动解除且禁打；【定身术】至少保留 1 颗未冻敌球（阵营变动时触发防全冻解冻兜底）；【连环火药桶】引爆先移自身防递归死循环且本体留存绝不帮敌清球；【弹力球狂欢】【命运锁链】须带阻尼收尾防永动；【加特林母球】弹丸严格排除出影分身追加杆队列。
-6. **扎杆方向与联机/构建坑**：扎杆遵循真实物理（**右塞右拐，左塞左拐**）；新增游戏状态字段必须同步覆盖 `redact.js`、`protocol.js`、`room-manager.js`、`ws-transport.js`；联机多阶段技能（如大乐透）需保证录像带 tick 上限足够；Cloud Run 部署必须 `--max-instances=1`；Windows 下 Vite 保持 `server.fs.allow` 与 polling 监听跨目录 `src/engine/`。
+6. **扎杆方向与联机/构建/部署坑**：扎杆遵循真实物理（**右塞右拐，左塞左拐**）；新增游戏状态字段必须同步覆盖 `redact.js`、`protocol.js`、`room-manager.js`、`ws-transport.js`；联机多阶段技能（如大乐透）需保证录像带 tick 上限足够；Cloud Run 部署必须 `--max-instances=1`；Windows 下 Vite 保持 `server.fs.allow` 与 polling 监听跨目录 `src/engine/`；GitHub 线上默认部署分支为 `origin/main`，本地 `master` 推送须执行 `git push origin master:main`。

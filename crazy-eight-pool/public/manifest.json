@@ -1,0 +1,9 @@
+{
+  "name": "疯癫中八台球 · Crazy Eight Pool",
+  "short_name": "疯癫中八",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#120b09",
+  "theme_color": "#120b09"
+}

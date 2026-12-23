@@ -12,5 +12,6 @@
 
 ## 3. 本机环境与工程红线
 - **Windows PowerShell**：本机执行策略禁止运行 `npm.ps1` / `npx.ps1`，执行命令一律使用 `npm.cmd` / `npx.cmd` 或 `node`。
+- **Git 远端默认分支**：GitHub 默认及线上部署分支为 `origin/main`（本地分支名 `master`），每次推送必须推到 `main`（执行 `git push origin master:main`，可同步推 `master`），严禁只推 `origin/master` 导致线上漏更新。
 - **核心引擎解耦**：`crazy-eight-pool/src/engine/` 必须保持 100% 纯 JS（禁止引用 `window` / `document` / `AudioContext` / `performance.now()` 或裸 `Math.random()`），采用固定步长 `FIXED_DT = 1/60` 与可注入 `state.rng`，视觉与音效统一通过 `events[]` 抛给上层消费。
 - **改动验证**：凡改动引擎、物理或卡牌逻辑，交付前必须跑通 `node --test crazy-eight-pool/tests/engine.test.js`、`node crazy-eight-pool/tools/balance-sim.js` 及（在 `crazy-eight-pool/` 下）`npm.cmd run build`；改动联机逻辑时同步跑通 `node --test crazy-eight-pool/tests/server.test.js`。

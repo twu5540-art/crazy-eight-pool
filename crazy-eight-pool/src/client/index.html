@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#120b09" />
+  <link rel="manifest" href="/manifest.json" />
   <title>疯癫中八台球 · Crazy Eight Pool</title>
   <link rel="stylesheet" href="./styles/theme.css" />
 </head>
@@ -40,7 +45,10 @@
       </div>
 
       <div class="lobby-footer">
-        <button class="pill-btn" id="lobbyFeltBtn">🎨 台呢主题：经典酒红</button>
+        <div class="lobby-footer-actions">
+          <button class="pill-btn" id="lobbyFeltBtn">🎨 台呢主题：经典酒红</button>
+          <button class="pill-btn" id="lobbyFullscreenBtn" title="进入/退出全屏">⛶ 全屏游玩</button>
+        </div>
         <span class="lobby-hint">左键锁线/出杆 · 右键取消 · ←/→ 微调 · 右下角白球加塞 & 绿色扎杆角度</span>
       </div>
     </div>
@@ -71,10 +79,10 @@
         <div class="emote-popover" id="emotePopover"></div>
       </div>
       <button class="icon-btn mobile-only-btn" id="mobileTrapBtn" title="查看双方暗谋">🕵️ 0/0</button>
+      <button class="icon-btn" id="fullscreenBtn" title="进入/退出全屏">⛶</button>
       <button class="icon-btn mobile-only-btn" id="mobileMenuBtn" title="更多工具菜单">☰</button>
       <div class="mini-tools" id="miniToolsBar">
         <span class="room-code-chip" id="roomCodeChip" style="display:none;" title="点击复制房间邀请链接">🏠 ------</span>
-        <button class="icon-btn" id="fullscreenBtn" style="display:none;" title="切换全屏">⛶</button>
         <button class="icon-btn" id="feltBtn" title="切换台呢颜色（经典酒红 / 祖母绿）">🎨</button>
         <button class="icon-btn" id="peekAiBtn" title="测试用：透视 AI 暗谋">👁</button>
         <button class="icon-btn" id="soundBtn" title="开关音效">🔊</button>
@@ -364,6 +372,21 @@
     <h2>请横屏游玩</h2>
     <p>将手机横过来，即可畅享大屏球桌与单指防遮挡精准瞄准！</p>
     <p class="rotate-sub">（若系统锁了竖屏方向，请先在控制中心关闭「竖屏锁定」）</p>
+  </div>
+</div>
+
+<!-- IOS / UNSUPPORTED BROWSER FULLSCREEN GUIDE MODAL -->
+<div class="modal-backdrop" id="iosFullscreenModal">
+  <div class="modal ios-fs-box">
+    <div class="modal-head">
+      <h2>⛶ 手机全屏隐藏浏览器栏</h2>
+      <button class="pill-btn danger-btn" id="closeIosFsBtn">✕ 关闭</button>
+    </div>
+    <p class="ios-fs-lead">当前手机浏览器（如 iPhone Safari / 微信内置浏览器）限制了网页一键全屏接口，用下面任一方法即可彻底隐藏上下黑杠：</p>
+    <ol class="ios-fs-steps">
+      <li><b>临时隐藏（最快）</b>：点击 Safari 地址栏左侧图标（<code>大小</code> 或 <code>⋯</code>）→ 选择<b>「隐藏工具栏」</b>。</li>
+      <li><b>永久真全屏（推荐）</b>：点击底部<b>「分享」</b>图标 → 选择<b>「添加到主屏幕」</b>，之后从桌面图标打开即可无边框满屏游玩！</li>
+    </ol>
   </div>
 </div>
 

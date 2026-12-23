@@ -85,8 +85,9 @@ function syncRotateOverlay() {
   const lobbyHidden = document.getElementById('lobbyOverlay')?.classList.contains('hidden');
   const onlineOpen = document.getElementById('onlineModal')?.classList.contains('open');
   const rulesOpen = document.getElementById('rulesModal')?.classList.contains('open');
+  const iosFsOpen = document.getElementById('iosFullscreenModal')?.classList.contains('open');
   // Allow portrait comfortably in Lobby, Online room setup, and 50-card Gallery; prompt landscape once in match
-  const shouldShow = !!(mobilePortraitMql.matches && lobbyHidden && !onlineOpen && !rulesOpen);
+  const shouldShow = !!(mobilePortraitMql.matches && lobbyHidden && !onlineOpen && !rulesOpen && !iosFsOpen);
   overlay.classList.toggle('open', shouldShow);
   overlay.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
 }
@@ -1985,6 +1986,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (targeting) { targeting = null; updateUI(); }
     closeModal('rulesModal');
+    closeModal('iosFullscreenModal');
     document.getElementById('emotePopover').classList.remove('open');
   }
 });
@@ -2275,34 +2277,135 @@ document.getElementById('mobileMenuBtn')?.addEventListener('click', (e) => {
   if (willOpen) bar.classList.add('mobile-menu-open');
 });
 
-// Optional Fullscreen + Landscape Lock button (shown on browsers supporting Fullscreen API, e.g. Android Chrome)
-const fullscreenBtn = document.getElementById('fullscreenBtn');
-if (fullscreenBtn && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
-  fullscreenBtn.style.display = 'inline-flex';
-  fullscreenBtn.addEventListener('click', async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-        if (screen.orientation && screen.orientation.lock) {
-          screen.orientation.lock('landscape').catch(() => {});
-        }
-      } else {
-        await document.exitFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen rejections
-    }
-  });
+// Dynamic visualViewport height sync (prevents mobile browser top/bottom bars from clipping pockets!)
+function syncViewportHeight() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  if (h && h > 100) {
+    document.documentElement.style.setProperty('--app-h', `${Math.round(h)}px`);
+  }
 }
+syncViewportHeight();
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncViewportHeight);
+}
+
+// Cross-platform Fullscreen + Landscape Lock (native API on Android/PC, honest guide on iOS Safari/WeChat)
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+const lobbyFullscreenBtn = document.getElementById('lobbyFullscreenBtn');
+
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function isStandalonePwa() {
+  return !!(window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || window.navigator.standalone);
+}
+
+function canUseNativeFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenEnabled === false && !document.webkitFullscreenEnabled) return false;
+  return !!(
+    (document.fullscreenEnabled && el.requestFullscreen) ||
+    (document.webkitFullscreenEnabled && el.webkitRequestFullscreen) ||
+    (document.fullscreenEnabled === undefined && el.requestFullscreen) ||
+    (document.webkitFullscreenEnabled === undefined && el.webkitRequestFullscreen)
+  );
+}
+
+function syncFullscreenButtons() {
+  const isFs = !!getFullscreenElement() || isStandalonePwa();
+  if (fullscreenBtn) {
+    fullscreenBtn.classList.toggle('active', isFs);
+    fullscreenBtn.textContent = isFs ? '🗗' : '⛶';
+    fullscreenBtn.title = isFs ? '退出全屏' : '进入全屏';
+  }
+  if (lobbyFullscreenBtn) {
+    lobbyFullscreenBtn.classList.toggle('active', isFs);
+    lobbyFullscreenBtn.textContent = isFs ? '🗗 退出全屏' : '⛶ 全屏游玩';
+  }
+  syncViewportHeight();
+  syncRotateOverlay();
+}
+
+async function handleFullscreenToggle() {
+  sfx.ensure();
+  if (isStandalonePwa() && !getFullscreenElement()) {
+    presentationQueue.enqueue({ title: '当前已处于全屏无工具栏模式！', color: '#34d399', duration: 1.0 });
+    return;
+  }
+
+  const fsEl = getFullscreenElement();
+  if (fsEl) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    } catch {
+      // Ignore exit rejections
+    }
+    syncFullscreenButtons();
+    return;
+  }
+
+  if (!canUseNativeFullscreen()) {
+    openModal('iosFullscreenModal');
+    return;
+  }
+
+  const rootEl = document.documentElement;
+  try {
+    if (rootEl.requestFullscreen) {
+      try {
+        await rootEl.requestFullscreen({ navigationUI: 'hide' });
+      } catch {
+        await rootEl.requestFullscreen();
+      }
+    } else if (rootEl.webkitRequestFullscreen) {
+      rootEl.webkitRequestFullscreen();
+    }
+    if ((coarsePointerMql.matches || mobileCompactMql.matches) && screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock('landscape').catch(() => {});
+    }
+  } catch {
+    // Fallback guide when browser refuses fullscreen (e.g., iOS Safari / in-app WebViews)
+    openModal('iosFullscreenModal');
+  }
+  syncFullscreenButtons();
+}
+
+fullscreenBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  handleFullscreenToggle();
+});
+lobbyFullscreenBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  handleFullscreenToggle();
+});
+document.getElementById('closeIosFsBtn')?.addEventListener('click', () => closeModal('iosFullscreenModal'));
+document.getElementById('iosFullscreenModal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'iosFullscreenModal') closeModal('iosFullscreenModal');
+});
+document.addEventListener('fullscreenchange', syncFullscreenButtons);
+document.addEventListener('webkitfullscreenchange', syncFullscreenButtons);
+syncFullscreenButtons();
 
 mobileCompactMql.addEventListener('change', () => {
   if (mobileCompactMql.matches) qqControls.setInputMode('touch');
   if (!mobileCompactMql.matches && mobileHandOpen) setMobileHandOpen(false);
+  syncViewportHeight();
   updateUI();
 });
-mobilePortraitMql.addEventListener('change', syncRotateOverlay);
-window.addEventListener('resize', syncRotateOverlay);
-window.addEventListener('orientationchange', syncRotateOverlay);
+mobilePortraitMql.addEventListener('change', () => {
+  syncViewportHeight();
+  syncRotateOverlay();
+});
+window.addEventListener('resize', () => {
+  syncViewportHeight();
+  syncRotateOverlay();
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(syncViewportHeight, 120);
+  syncRotateOverlay();
+});
 
 // Toolbar & Game Over actions
 document.getElementById('endTurnBtn').onclick = () => {
