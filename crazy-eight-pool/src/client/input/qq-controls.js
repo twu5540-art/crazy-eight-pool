@@ -1,9 +1,8 @@
-// Classic PC QQ-Billiards Control System:
-// 1. Mouse cursor = 1:1 white 4-dot Ghost Ball (NO collision snap, NO post-hit deflection arrow!)
-// 2. Click LMB once -> Lock aim line & start smooth oscillating curved power gauge (~1.2s/sweep)
-// 3. Click LMB again (or Space) -> Shoot! Right-click (or Esc) -> Cancel lock back to free aim
-// 4. Bottom-right QQ Spin Disc (High/Low + Left/Right English) & Green Elevation Fan (0-70 deg Massé)
-//    auto-reset to center/0° after every shot!
+// Classic PC QQ-Billiards + Mobile Landscape Relative-Drag Control System:
+// 1. PC Mouse: 1:1 white 4-dot Ghost Ball, LMB lock -> oscillating power -> LMB/Space shoot, RMB/Esc cancel.
+// 2. Mobile Touch: Ghost Ball spawns at table center; single-finger relative drag with velocity-adaptive
+//    precision moves aim point without finger occlusion; dedicated right-rail Lock/Shoot/Cancel buttons.
+// 3. Spin Disc & Green Elevation Fan use unified Pointer Events (smooth mouse + touch drag), auto-reset after shot.
 import { CONST } from '../../engine/constants.js';
 
 export function createQQControls({
@@ -18,11 +17,14 @@ export function createQQControls({
   getCueBall,
   canAimNow,
   onShoot,
+  onControlChange,
 }) {
   const state = {
     mouseX: CONST.TABLE_CX,
     mouseY: CONST.TABLE_CY,
     mouseInside: false,
+    inputMode: 'mouse',       // 'mouse' | 'touch'
+    virtualAimActive: false,  // true in touch mode so ghost ball & previews stay visible without hover
     angle: 0,
     locked: false,
     lockedDist: 220,    // Exact distance captured when locking aim!
@@ -35,21 +37,41 @@ export function createQQControls({
     elevation: 0,       // 0 .. 70 deg (Massé curve)
   };
 
-  let draggingSpin = false;
-  let draggingElev = false;
+  let spinPointerId = null;
+  let elevPointerId = null;
+
+  function notifyChange() {
+    if (onControlChange) onControlChange(state);
+  }
 
   function resetSpinAndElev() {
     state.spinX = 0;
     state.spinY = 0;
     state.elevation = 0;
     renderDockWidgets();
+    notifyChange();
   }
 
   function unlockAim() {
+    const wasLocked = state.locked;
     state.locked = false;
     state.powerPhase = 0;
     state.power = 0.08;
     renderDockWidgets();
+    if (wasLocked) notifyChange();
+  }
+
+  function clampCursor(x, y, clampBounds) {
+    if (clampBounds) {
+      return {
+        x: Math.max(clampBounds.left, Math.min(clampBounds.right, x)),
+        y: Math.max(clampBounds.top, Math.min(clampBounds.bottom, y)),
+      };
+    }
+    return {
+      x: Math.max(12, Math.min(CONST.CANVAS_W - 12, x)),
+      y: Math.max(12, Math.min(CONST.CANVAS_H - 12, y)),
+    };
   }
 
   function updateAngleFromMouse() {
@@ -136,7 +158,9 @@ export function createQQControls({
     if (powerLabelEl) {
       powerLabelEl.textContent = state.locked
         ? `${Math.round(state.power * 100)}%`
-        : '点击锁线';
+        : state.inputMode === 'touch'
+          ? '待锁线'
+          : '点击锁线';
     }
 
     // 2. Classic White Cue Ball Spin Selector
@@ -254,7 +278,7 @@ export function createQQControls({
     const rect = spinCanvas.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const maxR = rect.width * 0.36;
+    const maxR = Math.max(10, rect.width * 0.36);
     let dx = (e.clientX - cx) / maxR;
     let dy = -(e.clientY - cy) / maxR; // up = positive topspin
     const m = Math.hypot(dx, dy);
@@ -264,6 +288,7 @@ export function createQQControls({
     state.spinX = dx;
     state.spinY = dy;
     renderDockWidgets();
+    notifyChange();
   }
 
   function applyElevPointer(e) {
@@ -276,34 +301,56 @@ export function createQQControls({
     const clamped = Math.max(0, Math.min(CONST.SPIN.MAX_ELEVATION_DEG, deg));
     state.elevation = clamped < 4 ? 0 : Math.round(clamped);
     renderDockWidgets();
+    notifyChange();
   }
 
   if (spinCanvas) {
-    spinCanvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      draggingSpin = true;
+    spinCanvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      spinPointerId = e.pointerId;
+      try { spinCanvas.setPointerCapture(e.pointerId); } catch {}
       applySpinPointer(e);
     });
+    spinCanvas.addEventListener('pointermove', (e) => {
+      if (spinPointerId !== e.pointerId) return;
+      e.preventDefault();
+      applySpinPointer(e);
+    });
+    const endSpin = (e) => {
+      if (spinPointerId !== e.pointerId) return;
+      spinPointerId = null;
+      try { spinCanvas.releasePointerCapture(e.pointerId); } catch {}
+    };
+    spinCanvas.addEventListener('pointerup', endSpin);
+    spinCanvas.addEventListener('pointercancel', endSpin);
   }
   if (elevCanvas) {
-    elevCanvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      draggingElev = true;
+    elevCanvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      elevPointerId = e.pointerId;
+      try { elevCanvas.setPointerCapture(e.pointerId); } catch {}
       applyElevPointer(e);
     });
+    elevCanvas.addEventListener('pointermove', (e) => {
+      if (elevPointerId !== e.pointerId) return;
+      e.preventDefault();
+      applyElevPointer(e);
+    });
+    const endElev = (e) => {
+      if (elevPointerId !== e.pointerId) return;
+      elevPointerId = null;
+      try { elevCanvas.releasePointerCapture(e.pointerId); } catch {}
+    };
+    elevCanvas.addEventListener('pointerup', endElev);
+    elevCanvas.addEventListener('pointercancel', endElev);
   }
   if (resetSpinBtn) {
     resetSpinBtn.addEventListener('click', () => resetSpinAndElev());
   }
-
-  window.addEventListener('mousemove', (e) => {
-    if (draggingSpin) applySpinPointer(e);
-    if (draggingElev) applyElevPointer(e);
-  });
-  window.addEventListener('mouseup', () => {
-    draggingSpin = false;
-    draggingElev = false;
-  });
 
   // Keyboard precision micro-adjust & shoot/cancel
   window.addEventListener('keydown', (e) => {
@@ -323,7 +370,23 @@ export function createQQControls({
     }
   });
 
+  function lockAim() {
+    if (!canAimNow() || state.locked) return false;
+    updateAngleFromMouse();
+    const cue = getCueBall();
+    if (cue && !cue.pocketed) {
+      state.lockedDist = Math.max(cue.r * 2.2, Math.hypot(state.mouseX - cue.x, state.mouseY - cue.y));
+    }
+    state.locked = true;
+    state.powerPhase = 0;
+    state.power = 0.06;
+    renderDockWidgets();
+    notifyChange();
+    return true;
+  }
+
   function fireLockedShot() {
+    if (!state.locked) return false;
     const shotPayload = {
       angle: state.angle,
       power: state.power,
@@ -334,14 +397,80 @@ export function createQQControls({
     unlockAim();
     resetSpinAndElev(); // Auto-reset spin & angle after every shot like QQ Billiards!
     onShoot(shotPayload);
+    return true;
+  }
+
+  function setVirtualCursor(x, y, { updateAngle = true, clampBounds = null } = {}) {
+    const pt = clampCursor(x, y, clampBounds);
+    state.mouseX = pt.x;
+    state.mouseY = pt.y;
+    if (updateAngle && !state.locked) {
+      updateAngleFromMouse();
+    }
+  }
+
+  function resetCursorToCenter(cue = getCueBall(), clampBounds = null) {
+    let tx = CONST.TABLE_CX;
+    let ty = CONST.TABLE_CY;
+    if (cue && !cue.pocketed) {
+      const distToCenter = Math.hypot(tx - cue.x, ty - cue.y);
+      if (distToCenter < Math.max(44, cue.r * 3.2)) {
+        // Cue ball sits right on center spot -> safely offset toward wider side of table
+        tx = cue.x <= CONST.TABLE_CX ? CONST.TABLE_CX + 150 : CONST.TABLE_CX - 150;
+      }
+    }
+    setVirtualCursor(tx, ty, { updateAngle: true, clampBounds });
+  }
+
+  function applyRelativeDrag(dxCss, dyCss, dtMs, canvasRect, { updateAngle = true, clampBounds = null } = {}) {
+    if (!canvasRect || canvasRect.width <= 0 || canvasRect.height <= 0) return;
+    const distCss = Math.hypot(dxCss, dyCss);
+    if (distCss < 0.01) return;
+
+    // Velocity-adaptive sensitivity curve:
+    // - Slow finger drag (< 70 px/s)  -> ~0.32x sub-pixel micro-aiming for razor-thin cuts
+    // - Mid speed (70..420 px/s)      -> smoothstep ramp
+    // - Fast flick (> 420 px/s)       -> up to ~1.55x effortless cross-table sweep
+    const dtSec = Math.max(0.008, Math.min(0.08, dtMs / 1000));
+    const speedPxSec = distCss / dtSec;
+    const t = Math.max(0, Math.min(1, (speedPxSec - 65) / 365));
+    const smooth = t * t * (3 - 2 * t);
+    const extraFast = speedPxSec > 430 ? Math.min(0.2, (speedPxSec - 430) / 1400) : 0;
+    const gain = 0.32 + smooth * 1.13 + extraFast;
+
+    const scaleX = CONST.CANVAS_W / canvasRect.width;
+    const scaleY = CONST.CANVAS_H / canvasRect.height;
+    setVirtualCursor(
+      state.mouseX + dxCss * scaleX * gain,
+      state.mouseY + dyCss * scaleY * gain,
+      { updateAngle, clampBounds }
+    );
   }
 
   renderDockWidgets();
 
   return {
     state,
+    describeSpin,
     resetSpinAndElev,
     unlockAim,
+    lockAim,
+    fireLockedShot,
+    setVirtualCursor,
+    resetCursorToCenter,
+    applyRelativeDrag,
+
+    setInputMode(mode) {
+      if (state.inputMode === mode) return;
+      state.inputMode = mode;
+      state.virtualAimActive = mode === 'touch';
+      renderDockWidgets();
+      notifyChange();
+    },
+
+    setVirtualAimActive(active) {
+      state.virtualAimActive = !!active;
+    },
 
     onCanvasMouseMove(x, y) {
       state.mouseX = x;
@@ -359,19 +488,9 @@ export function createQQControls({
       state.mouseY = y;
       if (!canAimNow()) return false;
       if (!state.locked) {
-        updateAngleFromMouse();
-        const cue = getCueBall();
-        if (cue) {
-          state.lockedDist = Math.max(cue.r * 2.2, Math.hypot(x - cue.x, y - cue.y));
-        }
-        state.locked = true;
-        state.powerPhase = 0;
-        state.power = 0.06;
-        renderDockWidgets();
-        return true;
+        return lockAim();
       }
-      fireLockedShot();
-      return true;
+      return fireLockedShot();
     },
 
     onCanvasRightClick() {

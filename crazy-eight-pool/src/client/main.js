@@ -26,7 +26,7 @@ import {
   sideLabel,
 } from '../engine/cards.js';
 import { canEndTurnNow, getCardPlayBlockReason } from '../engine/engine.js';
-import { isLegalCircleSpot } from '../engine/helpers.js';
+import { findSafeSpot, isLegalCircleSpot, isLegalCueSpot } from '../engine/helpers.js';
 import { normalizeRoomCode } from '../server/protocol.js';
 import { createSfx } from './audio/sfx.js';
 import { createPresentationQueue } from './fx/presentation-queue.js';
@@ -54,8 +54,46 @@ let onlineRoomInfo = null;
 let onlineSession = null;
 const emoteTimers = { p1: null, p2: null };
 
-function openModal(id) { document.getElementById(id).classList.add('open'); }
-function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+// Mobile & Touch Adaptive UI State
+const mobileCompactMql = window.matchMedia('(pointer: coarse) and (max-height: 540px), (max-height: 500px) and (max-width: 1024px)');
+const mobilePortraitMql = window.matchMedia('(max-width: 720px) and (orientation: portrait)');
+const coarsePointerMql = window.matchMedia('(pointer: coarse)');
+let mobileHandOpen = false;
+let inspectedHandIndex = null;
+let lastAimResetKey = '';
+let activeDragPointerId = null;
+let lastDragClientX = 0;
+let lastDragClientY = 0;
+let lastDragTs = 0;
+
+function isMobileCompactLayout() {
+  return mobileCompactMql.matches;
+}
+
+function isTouchControlActive() {
+  return qqControls.state.inputMode === 'touch';
+}
+
+function syncRotateOverlay() {
+  const overlay = document.getElementById('rotateOverlay');
+  if (!overlay) return;
+  const lobbyHidden = document.getElementById('lobbyOverlay')?.classList.contains('hidden');
+  const onlineOpen = document.getElementById('onlineModal')?.classList.contains('open');
+  const rulesOpen = document.getElementById('rulesModal')?.classList.contains('open');
+  // Allow portrait comfortably in Lobby, Online room setup, and 50-card Gallery; prompt landscape once in match
+  const shouldShow = !!(mobilePortraitMql.matches && lobbyHidden && !onlineOpen && !rulesOpen);
+  overlay.classList.toggle('open', shouldShow);
+  overlay.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
+}
+
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+  syncRotateOverlay();
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+  syncRotateOverlay();
+}
 
 function setOnlineStatus(text, kind = '') {
   const bar = document.getElementById('onlineStatusBar');
@@ -102,12 +140,15 @@ async function copyTextToClipboard(text) {
 function showEmoteBubble(side, label) {
   const el = document.getElementById(side === 'p2' ? 'p2EmoteBubble' : 'p1EmoteBubble');
   if (!el) return;
-  el.textContent = label;
+  const who = latestView ? sideLabel(latestView, side) : (side === 'p1' ? 'P1' : 'P2');
+  el.textContent = `${who}：${label}`;
+  el.classList.remove('visible');
+  void el.offsetWidth; // Force reflow so back-to-back emotes replay pop animation
   el.classList.add('visible');
   if (emoteTimers[side]) clearTimeout(emoteTimers[side]);
   emoteTimers[side] = setTimeout(() => {
     el.classList.remove('visible');
-  }, 2800);
+  }, 3600);
 }
 
 const localTransport = createLocalTransport({
@@ -143,6 +184,7 @@ const wsTransport = createWsTransport({
     if (view && onlineRoomInfo && onlineRoomInfo.status === 'playing') {
       closeModal('onlineModal');
       document.getElementById('lobbyOverlay').classList.add('hidden');
+      syncRotateOverlay();
     }
     updateUI();
   },
@@ -166,6 +208,7 @@ const wsTransport = createWsTransport({
     if (meta.reconnected && room && room.status === 'playing') {
       closeModal('onlineModal');
       document.getElementById('lobbyOverlay').classList.add('hidden');
+      syncRotateOverlay();
       presentationQueue.enqueue({
         badge: '🌐 重连成功',
         title: `已恢复房间 ${room.code} 对局！`,
@@ -192,6 +235,7 @@ const wsTransport = createWsTransport({
     closeModal('gameOverModal');
     closeModal('privacyCurtain');
     document.getElementById('lobbyOverlay').classList.add('hidden');
+    syncRotateOverlay();
     const starterName = room?.players?.[msg.startingSide]?.nickname || (msg.startingSide === 'p1' ? 'P1' : 'P2');
     presentationQueue.enqueue({
       badge: `第 ${msg.matchIndex || 1} 局开始`,
@@ -251,7 +295,207 @@ const qqControls = createQQControls({
       presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 1.0 });
     }
   },
+  onControlChange() {
+    syncMobileActionPad();
+  },
 });
+
+if (coarsePointerMql.matches || mobileCompactMql.matches) {
+  qqControls.setInputMode('touch');
+}
+
+function getTargetingInputKind(tg) {
+  if (!tg) return 'none';
+  const cid = tg.effectiveCardId || tg.cardId;
+  if (
+    cid === 'portal_pockets' ||
+    cid === 'call_pocket' ||
+    cid === 'freeze_balls' ||
+    cid === 'powder_keg' ||
+    cid === 'fate_tether' ||
+    (cid === 'overpass' && tg.step === 2) ||
+    (cid === 'ball_cannon' && tg.step === 1)
+  ) {
+    return 'tap';
+  }
+  if (
+    cid === 'star_laser' ||
+    cid === 'snowball' ||
+    cid === 'snowball_trio' ||
+    cid === 'table_quake' ||
+    (cid === 'tornado_sweep' && tg.step === 2) ||
+    (cid === 'ball_cannon' && tg.step === 2)
+  ) {
+    return 'drag_dir';
+  }
+  return 'drag_pos';
+}
+
+function initVirtualCursorForPlacing(st) {
+  if (!st) return;
+  const b = getPlayBounds(st);
+  const cue = getCueBall(st);
+  const r = cue ? cue.r : CONST.BALL_R;
+  if (st.kitchenOnlyPlacement) {
+    const defX = b.left + b.width * 0.25;
+    const spot = findSafeSpot(st, defX, CONST.TABLE_CY, r, { ignoreBallId: 0, kitchenOnly: true }) || { x: defX, y: CONST.TABLE_CY };
+    qqControls.setVirtualCursor(spot.x, spot.y, { updateAngle: false });
+  } else {
+    const spot = findSafeSpot(st, CONST.TABLE_CX, CONST.TABLE_CY, r, { ignoreBallId: 0 }) || { x: CONST.TABLE_CX, y: CONST.TABLE_CY };
+    qqControls.setVirtualCursor(spot.x, spot.y, { updateAngle: false });
+  }
+}
+
+function initVirtualCursorForTargeting(tg) {
+  if (!tg || !latestView) return;
+  const kind = getTargetingInputKind(tg);
+  if (kind === 'tap') return;
+  const cid = tg.effectiveCardId || tg.cardId;
+  if (kind === 'drag_pos') {
+    qqControls.setVirtualCursor(CONST.TABLE_CX, CONST.TABLE_CY, { updateAngle: false });
+    return;
+  }
+  // Direction-based cards: spawn cursor cleanly offset from origin so preview line/bounce shows immediately
+  let ox = CONST.TABLE_CX;
+  let oy = CONST.TABLE_CY;
+  if (cid === 'star_laser' || cid === 'snowball' || cid === 'snowball_trio') {
+    const cue = getCueBall(latestView);
+    if (cue && !cue.pocketed) { ox = cue.x; oy = cue.y; }
+  } else if (cid === 'tornado_sweep' && tg.entryPos) {
+    ox = tg.entryPos.x; oy = tg.entryPos.y;
+  } else if (cid === 'ball_cannon' && tg.cannonBallId != null) {
+    const cb = latestView.balls.find(b => b.id === tg.cannonBallId && !b.pocketed);
+    if (cb) { ox = cb.x; oy = cb.y; }
+  }
+  const offsetX = ox <= CONST.TABLE_CX ? 180 : -180;
+  qqControls.setVirtualCursor(ox + offsetX, oy, { updateAngle: false });
+}
+
+function setMobileHandOpen(open) {
+  mobileHandOpen = !!open;
+  if (!mobileHandOpen) inspectedHandIndex = null;
+  document.getElementById('handDock')?.classList.toggle('mobile-open', mobileHandOpen);
+  document.getElementById('mobileHandToggle')?.classList.toggle('hidden-behind-drawer', mobileHandOpen);
+  if (mobileHandOpen) {
+    document.getElementById('qqSpinPopover')?.classList.remove('open');
+    document.getElementById('mobileTrapPopover')?.classList.remove('open');
+    document.getElementById('miniToolsBar')?.classList.remove('mobile-menu-open');
+    document.getElementById('emotePopover')?.classList.remove('open');
+  }
+  renderMobileCardInspector();
+}
+
+function closeAllMobilePopovers() {
+  if (mobileHandOpen) setMobileHandOpen(false);
+  document.getElementById('qqSpinPopover')?.classList.remove('open');
+  document.getElementById('mobileTrapPopover')?.classList.remove('open');
+  document.getElementById('miniToolsBar')?.classList.remove('mobile-menu-open');
+  document.getElementById('emotePopover')?.classList.remove('open');
+}
+
+function syncMobileSpinBadge() {
+  const dot = document.getElementById('mobileSpinDot');
+  const txt = document.getElementById('mobileSpinText');
+  const toggleBtn = document.getElementById('mobileSpinToggle');
+  if (!dot || !txt || !toggleBtn) return;
+  const { spinX, spinY, elevation } = qqControls.state;
+  const hasSpin = Math.hypot(spinX, spinY) > 0.14 || elevation > 0;
+  dot.style.transform = `translate(${(spinX * 7).toFixed(1)}px, ${(-spinY * 7).toFixed(1)}px)`;
+  dot.classList.toggle('active', hasSpin);
+  toggleBtn.classList.toggle('has-spin', hasSpin);
+  const spinName = qqControls.describeSpin();
+  txt.textContent = elevation > 0 ? `${spinName} ${Math.round(elevation)}°` : spinName;
+}
+
+function syncMobileActionPad() {
+  syncMobileSpinBadge();
+  const primaryBtn = document.getElementById('mobilePrimaryBtn');
+  const iconEl = document.getElementById('mpbIcon');
+  const textEl = document.getElementById('mpbText');
+  const cancelBtn = document.getElementById('mobileCancelBtn');
+  if (!primaryBtn || !iconEl || !textEl || !cancelBtn) return;
+
+  const st = latestView;
+  primaryBtn.className = 'mobile-primary-btn';
+  cancelBtn.style.display = 'none';
+
+  if (!st || st.phase === 'gameover') {
+    primaryBtn.disabled = true;
+    iconEl.textContent = '🎱';
+    textEl.textContent = '已结束';
+    return;
+  }
+  if (!activeTransport.isHumanTurn() || st.privacyCurtain) {
+    primaryBtn.disabled = true;
+    iconEl.textContent = '⏳';
+    textEl.textContent = currentMode === 'online' ? '对手回合' : 'AI 行动';
+    return;
+  }
+  if (st.phase === 'simulating' || presentationQueue.isBusy()) {
+    primaryBtn.disabled = true;
+    iconEl.textContent = '✨';
+    textEl.textContent = '结算中';
+    return;
+  }
+
+  if (targeting) {
+    const cid = targeting.effectiveCardId || targeting.cardId;
+    const kind = getTargetingInputKind(targeting);
+    cancelBtn.style.display = 'inline-flex';
+    if (cid === 'freeze_balls' || cid === 'powder_keg') {
+      const cnt = (targeting.selectedBallIds || []).length;
+      primaryBtn.disabled = cnt === 0;
+      primaryBtn.classList.add(cnt > 0 ? 'mode-confirm' : 'mode-wait');
+      iconEl.textContent = cnt > 0 ? '✅' : '👆';
+      textEl.textContent = cnt > 0 ? `确认(${cnt})` : '点选球';
+      return;
+    }
+    if (kind === 'tap') {
+      primaryBtn.disabled = true;
+      primaryBtn.classList.add('mode-wait');
+      iconEl.textContent = '👆';
+      textEl.textContent = cid === 'portal_pockets' || cid === 'call_pocket' || cid === 'overpass' ? '点球袋' : '点目标球';
+      return;
+    }
+    // Continuous position/direction targeting: confirm at current virtual cursor!
+    primaryBtn.disabled = false;
+    primaryBtn.classList.add('mode-confirm');
+    iconEl.textContent = '⚡';
+    textEl.textContent = (cid === 'overpass' || cid === 'pinball_bumpers' || cid === 'tornado_sweep') && targeting.step === 1
+      ? '确认落点'
+      : '确认释放';
+    return;
+  }
+
+  if (st.phase === 'placing') {
+    const legal = isLegalCueSpot(st, qqControls.state.mouseX, qqControls.state.mouseY, st.kitchenOnlyPlacement);
+    primaryBtn.disabled = !legal;
+    primaryBtn.classList.add(legal ? 'mode-confirm' : 'mode-invalid');
+    iconEl.textContent = legal ? '✅' : '🚫';
+    textEl.textContent = legal ? '放白球' : '位置非法';
+    return;
+  }
+
+  if (!canShootNow(st)) {
+    primaryBtn.disabled = true;
+    iconEl.textContent = '⏭';
+    textEl.textContent = '请结束';
+    return;
+  }
+
+  if (qqControls.state.locked) {
+    primaryBtn.disabled = false;
+    primaryBtn.classList.add('mode-shoot');
+    iconEl.textContent = '🎱';
+    textEl.textContent = '出杆!';
+    cancelBtn.style.display = 'inline-flex';
+  } else {
+    primaryBtn.disabled = false;
+    primaryBtn.classList.add('mode-lock');
+    iconEl.textContent = '🔒';
+    textEl.textContent = '锁线';
+  }
+}
 
 // Deferred VFX helper: fires card visuals AFTER center splash fades out (zero text occlusion!)
 function runVisualEventNow(ev) {
@@ -835,25 +1079,63 @@ function updateUI() {
     `${p2.mana} / ${p2.effectiveMaxMana}${p2.turnCardDiscount ? ` (-${p2.turnCardDiscount})` : ''}`;
   document.getElementById('p2ManaPill').classList.toggle('overcharged', p2.mana > p2.effectiveMaxMana);
 
+  // Sync own mana crystal right next to the hand dock & mobile floating hand pill!
+  const mySideData = st.sides[mySide];
+  const myManaText = `${mySideData.mana} / ${mySideData.effectiveMaxMana}${mySideData.turnCardDiscount ? ` (-${mySideData.turnCardDiscount})` : ''}`;
+  const handManaHud = document.getElementById('handManaHud');
+  const handManaPill = document.getElementById('handManaPill');
+  if (handManaHud) handManaHud.textContent = myManaText;
+  if (handManaPill) handManaPill.classList.toggle('overcharged', mySideData.mana > mySideData.effectiveMaxMana);
+
+  const mobileHandLabel = document.getElementById('mobileHandToggleLabel');
+  const mobileHandMana = document.getElementById('mobileHandManaBadge');
+  const mobileHandToggle = document.getElementById('mobileHandToggle');
+  if (mobileHandLabel) mobileHandLabel.textContent = `🃏 手牌 (${mySideData.handCount})`;
+  if (mobileHandMana) mobileHandMana.textContent = `💎 ${myManaText}`;
+  if (mobileHandToggle) {
+    const playableCount = activeTransport.isHumanTurn() && Array.isArray(mySideData.hand)
+      ? mySideData.hand.filter(cid => !getCardPlayBlockReason(st, mySide, cid)).length
+      : 0;
+    mobileHandToggle.classList.toggle('has-playable', playableCount > 0 && st.phase !== 'simulating' && st.phase !== 'gameover');
+    mobileHandToggle.classList.toggle('overcharged', mySideData.mana > mySideData.effectiveMaxMana);
+  }
+
   document.getElementById('p1DeckHud').textContent = isOnline ? `手牌${p1.handCount} · 库${p1.deckCount}` : `牌库 ${p1.deckCount}`;
   document.getElementById('p2DeckHud').textContent = isOnline ? `手牌${p2.handCount} · 库${p2.deckCount}` : `手牌 ${p2.handCount}`;
 
   document.getElementById('handTitleText').textContent =
-    `🃏 ${sideLabel(st, mySide)} 手牌 (${st.sides[mySide].handCount}/${CONST.HAND_LIMIT}) · 悬停查看详细说明`;
+    `🃏 ${sideLabel(st, mySide)} 手牌 (${st.sides[mySide].handCount}/${CONST.HAND_LIMIT}) · ${isMobileCompactLayout() ? '点卡看详情再打出' : '悬停查看详细说明'}`;
   document.getElementById('roundCountText').textContent =
     `第 ${st.roundNumber} 轮 · 场上 ${getActiveBallCount(st)}/${CONST.MAX_ON_TABLE_BALLS} 球`;
 
   const useQQGhostCursor =
+    !isTouchControlActive() &&
     activeTransport.isHumanTurn() && st.phase === 'aiming' && canShootNow(st) && !targeting && !st.privacyCurtain;
   canvas.classList.toggle('show-cursor', !useQQGhostCursor);
+
+  // Auto-center virtual aim cursor on each new human turn/shot or free-ball placement in touch mode!
+  const aimKey = `${st.turn}|${st.phase}|${st.shotsTakenThisTurn}|${(st.pendingPhantomCues || []).length}|${st.placedCueThisTurn ? 1 : 0}`;
+  if (aimKey !== lastAimResetKey) {
+    lastAimResetKey = aimKey;
+    if (activeTransport.isHumanTurn() && !st.privacyCurtain && isTouchControlActive()) {
+      if (st.phase === 'aiming' && canShootNow(st) && !targeting) {
+        qqControls.resetCursorToCenter(getActiveShooterBall(st));
+      } else if (st.phase === 'placing' && !targeting) {
+        initVirtualCursorForPlacing(st);
+      }
+    }
+  }
 
   renderMiniBalls('p1BallsHud', 'p1');
   renderMiniBalls('p2BallsHud', 'p2');
   renderTrapSlots('p1');
   renderTrapSlots('p2');
+  renderMobileTrapOverview();
   renderBanner();
   renderHand(mySide);
   renderLogs();
+  syncMobileActionPad();
+  syncRotateOverlay();
 }
 
 function renderMiniBalls(elId, side) {
@@ -906,6 +1188,77 @@ function renderTrapSlots(side) {
       }
     }
   }
+}
+
+function renderMobileTrapOverview() {
+  const st = latestView;
+  if (!st) return;
+  const btn = document.getElementById('mobileTrapBtn');
+  const body = document.getElementById('mobileTrapBody');
+  const p1Traps = st.sides.p1.traps || [];
+  const p2Traps = st.sides.p2.traps || [];
+  if (btn) {
+    btn.textContent = `🕵️ ${p1Traps.length}/${p2Traps.length}`;
+    btn.classList.toggle('active', p1Traps.length + p2Traps.length > 0);
+  }
+  if (!body) return;
+  const renderCol = (side, traps) => {
+    const items = traps.length === 0
+      ? `<div class="mt-empty">暂无暗谋</div>`
+      : traps.map((t) => {
+          if (t.revealed && t.id && CARD_MAP[t.id]) {
+            const def = CARD_MAP[t.id];
+            return `<div class="mt-item ${side === 'p1' ? 'p1' : 'p2'}"><span>${def.icon} ${def.name}</span><small>${def.shortDesc}</small></div>`;
+          }
+          return `<div class="mt-item ${side === 'p1' ? 'p1' : 'p2'}"><span>❓ 未知暗谋</span><small>触发条件保密</small></div>`;
+        }).join('');
+    return `<div class="mt-col"><div class="mt-col-title">${sideLabel(st, side)} (${traps.length}/${CONST.MAX_SECRETS})</div>${items}</div>`;
+  };
+  body.innerHTML = renderCol('p1', p1Traps) + renderCol('p2', p2Traps);
+}
+
+function renderMobileCardInspector() {
+  const inspector = document.getElementById('mobileCardInspector');
+  if (!inspector) return;
+  const st = latestView;
+  if (!isMobileCompactLayout() || !mobileHandOpen || inspectedHandIndex == null || !st || st.privacyCurtain) {
+    inspector.classList.remove('open');
+    return;
+  }
+  const viewSide = st.localSide || 'p1';
+  const hand = st.sides[viewSide]?.hand;
+  if (!hand || !hand[inspectedHandIndex]) {
+    inspectedHandIndex = null;
+    inspector.classList.remove('open');
+    return;
+  }
+  const cid = hand[inspectedHandIndex];
+  const def = CARD_MAP[cid];
+  const effCost = getEffectiveCardCost(st, viewSide, def);
+  const blockReason = !activeTransport.isHumanTurn()
+    ? '等待己方回合'
+    : getCardPlayBlockReason(st, viewSide, cid);
+  const oppLastId = cid === 'copy_homework' ? st.sides[getOpponent(viewSide)]?.prevTurnLastCard : null;
+  const copiedDef = oppLastId && CARD_MAP[oppLastId] ? CARD_MAP[oppLastId] : null;
+  const effectiveDef = copiedDef || def;
+
+  document.getElementById('mciTitle').innerHTML =
+    `<span class="mci-cost">${effCost}💎</span> ${def.icon} ${def.name} <span class="card-cat cat-${def.category}">${def.catLabel}</span>`;
+  document.getElementById('mciDesc').textContent =
+    copiedDef ? `${def.fullDesc} ｜ 当前可抄：【${copiedDef.name}】${copiedDef.fullDesc}` : def.fullDesc;
+
+  const playBtn = document.getElementById('mciPlayBtn');
+  const reasonEl = document.getElementById('mciReason');
+  if (blockReason) {
+    playBtn.style.display = 'none';
+    reasonEl.style.display = 'inline-flex';
+    reasonEl.textContent = blockReason;
+  } else {
+    reasonEl.style.display = 'none';
+    playBtn.style.display = 'inline-flex';
+    playBtn.textContent = effectiveDef.target === 'none' ? '⚡ 立即打出' : '🎯 选目标释放';
+  }
+  inspector.classList.add('open');
 }
 
 function renderBanner() {
@@ -1073,14 +1426,18 @@ function renderBanner() {
   if (st.phase === 'placing') {
     banner.classList.add('targeting');
     if (st.kitchenOnlyPlacement) {
-      textEl.textContent = '🎱 开球自由球：点击左侧绿色开球区内任意位置摆放白球（也可直接点右侧确认默认位）';
+      textEl.textContent = isTouchControlActive()
+        ? '🎱 开球自由球：拖屏移动白球后点右侧【放白球】'
+        : '🎱 开球自由球：点击左侧绿色开球区内任意位置摆放白球（也可直接点右侧确认默认位）';
       actEl.innerHTML = `<button class="pill-btn" id="defaultBreakBtn">✅ 使用默认开球位</button>`;
       document.getElementById('defaultBreakBtn').onclick = () => {
         const b = getPlayBounds(latestView);
         activeTransport.sendCommand({ type: 'place_cue', x: b.left + b.width * 0.25, y: CONST.TABLE_CY });
       };
     } else {
-      textEl.textContent = '🧲 自由球模式：点击台面任意合法空位摆放白球（也可先出牌）。';
+      textEl.textContent = isTouchControlActive()
+        ? '🧲 自由球：拖动台面调整白球位置，点右侧【放白球】确认'
+        : '🧲 自由球模式：点击台面任意合法空位摆放白球（也可先出牌）。';
     }
     return;
   }
@@ -1095,9 +1452,9 @@ function renderBanner() {
 
   const phantomLeft = (st.pendingPhantomCues && st.pendingPhantomCues.length) || 0;
   textEl.textContent = phantomLeft > 0
-    ? `👥 影分身免费追加杆（剩余 ${phantomLeft} 颗，免洗袋不算过热）｜ 左键锁线出杆`
+    ? `👥 影分身免费追加杆（剩余 ${phantomLeft} 颗）｜ ${isTouchControlActive() ? '拖屏瞄准后点右侧【锁线】' : '左键锁线出杆'}`
     : st.shotsRemaining > 0
-      ? `${goalStr} ｜ 左键锁线启动弧形力度条，再点左键/空格出杆（右键取消）`
+      ? `${goalStr} ｜ ${isTouchControlActive() ? '单指拖屏移瞄准点（慢拖微调），点右侧【锁线/出杆】' : '左键锁线启动弧形力度条，再点左键/空格出杆（右键取消）'}`
       : `出杆权已用完（${goalStr}）｜ 可继续出牌，完成后点【结束回合】`;
 
   if (st.placedCueThisTurn && st.shotsRemaining > 0) {
@@ -1120,6 +1477,11 @@ function renderHand(viewSide) {
   }
 
   const hand = st.sides[viewSide].hand;
+  if (inspectedHandIndex != null && inspectedHandIndex >= hand.length) {
+    inspectedHandIndex = null;
+  }
+  const compactMode = isMobileCompactLayout();
+
   hand.forEach((cid, idx) => {
     const def = CARD_MAP[cid];
     const effCost = getEffectiveCardCost(st, viewSide, def);
@@ -1127,7 +1489,7 @@ function renderHand(viewSide) {
     const blockReason = !activeTransport.isHumanTurn()
       ? '等待回合'
       : getCardPlayBlockReason(st, viewSide, cid);
-    const isSelected = targeting && targeting.cardIndex === idx;
+    const isSelected = (targeting && targeting.cardIndex === idx) || (compactMode && inspectedHandIndex === idx);
     const oppLastId = cid === 'copy_homework' ? st.sides[getOpponent(viewSide)]?.prevTurnLastCard : null;
     const copiedDef = oppLastId && CARD_MAP[oppLastId] ? CARD_MAP[oppLastId] : null;
     const shortDisplay = copiedDef ? `抄:${copiedDef.icon}${copiedDef.name}` : def.shortDesc;
@@ -1145,11 +1507,24 @@ function renderHand(viewSide) {
       ${blockReason ? `<div class="card-reason">${blockReason}</div>` : ''}
       <div class="card-tooltip"><strong>${def.icon} ${def.name}（${def.cost}费）</strong><br/>${def.fullDesc}${copiedDef ? `<br/><br/>当前可抄：<strong>${copiedDef.icon} ${copiedDef.name}</strong> — ${copiedDef.fullDesc}` : ''}</div>
     `;
-    if (!blockReason) {
+    if (compactMode) {
+      // Mobile drawer: 1st tap inspects full rules (even disabled cards!), 2nd tap or [打出] button plays!
+      cardEl.onclick = (e) => {
+        e.stopPropagation();
+        if (inspectedHandIndex === idx && !blockReason) {
+          onHumanCardClick(viewSide, idx);
+        } else {
+          inspectedHandIndex = idx;
+          renderHand(viewSide);
+        }
+      };
+    } else if (!blockReason) {
       cardEl.onclick = () => onHumanCardClick(viewSide, idx);
     }
     container.appendChild(cardEl);
   });
+
+  renderMobileCardInspector();
 }
 
 function renderLogs() {
@@ -1185,6 +1560,7 @@ function onHumanCardClick(side, handIndex) {
 
   if (effectiveDef.target === 'none') {
     targeting = null;
+    if (mobileHandOpen) setMobileHandOpen(false);
     activeTransport.sendCommand({ type: 'play_card', handIndex, payload: {} });
   } else {
     targeting = {
@@ -1200,6 +1576,10 @@ function onHumanCardClick(side, handIndex) {
       selectedBallIds: [],
       hoverAngle: 0,
     };
+    if (mobileHandOpen) setMobileHandOpen(false);
+    if (isTouchControlActive()) {
+      initVirtualCursorForTargeting(targeting);
+    }
     updateUI();
   }
 }
@@ -1212,20 +1592,22 @@ function getCanvasCoords(e) {
   };
 }
 
-function findClickedPocket(x, y) {
+function findClickedPocket(x, y, touchPad = 0) {
   let best = null;
   let bestD = Infinity;
   for (const p of getAllPockets(latestView)) {
     const d = Math.hypot(x - p.x, y - p.y);
-    const hitR = getPocketCaptureRadius(latestView, p) + 22;
+    const hitR = getPocketCaptureRadius(latestView, p) + 22 + touchPad;
     if (d <= hitR && d < bestD) { bestD = d; best = p; }
   }
   return best;
 }
 
-function handleTargetingMouseDown(x, y) {
+function handleTargetingMouseDown(x, y, isTouchTap = false) {
   const tg = targeting;
   const cid = tg.effectiveCardId || tg.cardId;
+  const ballTouchPad = isTouchTap ? 16 : 0;
+  const pocketTouchPad = isTouchTap ? 16 : 0;
 
   if (cid === 'star_laser') {
     const cue = getCueBall(latestView);
@@ -1285,14 +1667,14 @@ function handleTargetingMouseDown(x, y) {
       tg.step = 2;
       updateUI();
     } else {
-      const p = findClickedPocket(x, y);
+      const p = findClickedPocket(x, y, pocketTouchPad);
       if (!p) return;
       const { cardIndex, entryPos } = tg;
       targeting = null;
       activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { entryX: entryPos.x, entryY: entryPos.y, exitUid: p.uid } });
     }
   } else if (cid === 'portal_pockets') {
-    const p = findClickedPocket(x, y);
+    const p = findClickedPocket(x, y, pocketTouchPad);
     if (!p) return;
     if (tg.step === 1) {
       tg.firstPocketUid = p.uid;
@@ -1305,7 +1687,7 @@ function handleTargetingMouseDown(x, y) {
       activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { uidA: firstPocketUid, uidB: p.uid } });
     }
   } else if (cid === 'call_pocket') {
-    const p = findClickedPocket(x, y);
+    const p = findClickedPocket(x, y, pocketTouchPad);
     if (!p) return;
     const { cardIndex } = tg;
     targeting = null;
@@ -1323,6 +1705,7 @@ function handleTargetingMouseDown(x, y) {
     if (tg.step === 1) {
       tg.entryPos = { x, y };
       tg.step = 2;
+      if (isTouchControlActive()) initVirtualCursorForTargeting(tg);
       updateUI();
     } else {
       const dx = x - tg.entryPos.x;
@@ -1343,7 +1726,7 @@ function handleTargetingMouseDown(x, y) {
       for (const b of latestView.balls) {
         if (b.pocketed || b.type !== 'object' || b.frozen || isFrozenBall(latestView, b)) continue;
         const d = Math.hypot(x - b.x, y - b.y);
-        if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+        if (d <= b.r + 16 + ballTouchPad && d < bestD) { bestD = d; best = b; }
       }
       if (!best) {
         presentationQueue.enqueue({ title: '请点击 1 颗未冻结的普通彩球！', color: '#fb7185', duration: 0.9 });
@@ -1351,6 +1734,7 @@ function handleTargetingMouseDown(x, y) {
       }
       tg.cannonBallId = best.id;
       tg.step = 2;
+      if (isTouchControlActive()) initVirtualCursorForTargeting(tg);
       updateUI();
     } else {
       const cb = latestView.balls.find(b => b.id === tg.cannonBallId && !b.pocketed);
@@ -1374,7 +1758,7 @@ function handleTargetingMouseDown(x, y) {
     let bestD = Infinity;
     for (const b of oppUnfrozen) {
       const d = Math.hypot(x - b.x, y - b.y);
-      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+      if (d <= b.r + 16 + ballTouchPad && d < bestD) { bestD = d; best = b; }
     }
     if (!best) return;
     const sel = tg.selectedBallIds || [];
@@ -1394,7 +1778,7 @@ function handleTargetingMouseDown(x, y) {
     for (const b of latestView.balls) {
       if (b.pocketed || (b.type !== 'object' && b.type !== 'eight')) continue;
       const d = Math.hypot(x - b.x, y - b.y);
-      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+      if (d <= b.r + 16 + ballTouchPad && d < bestD) { bestD = d; best = b; }
     }
     if (!best) return;
     if (tg.step === 1) {
@@ -1421,7 +1805,7 @@ function handleTargetingMouseDown(x, y) {
     let bestD = Infinity;
     for (const b of candidates) {
       const d = Math.hypot(x - b.x, y - b.y);
-      if (d <= b.r + 16 && d < bestD) { bestD = d; best = b; }
+      if (d <= b.r + 16 + ballTouchPad && d < bestD) { bestD = d; best = b; }
     }
     if (!best) return;
     const sel = tg.selectedBallIds || [];
@@ -1470,46 +1854,124 @@ canvas.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 
-canvas.addEventListener('mouseenter', () => qqControls.onCanvasMouseEnter());
-canvas.addEventListener('mouseleave', () => qqControls.onCanvasMouseLeave());
-
-window.addEventListener('mousemove', (e) => {
-  const pt = getCanvasCoords(e);
-  qqControls.onCanvasMouseMove(pt.x, pt.y);
+canvas.addEventListener('pointerenter', (e) => {
+  if (e.pointerType === 'mouse') {
+    qqControls.setInputMode('mouse');
+    qqControls.onCanvasMouseEnter();
+  }
+});
+canvas.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse') {
+    qqControls.onCanvasMouseLeave();
+  }
 });
 
-canvas.addEventListener('mousedown', (e) => {
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'mouse') {
+    if (qqControls.state.inputMode !== 'mouse') {
+      qqControls.setInputMode('mouse');
+    }
+    const pt = getCanvasCoords(e);
+    qqControls.onCanvasMouseMove(pt.x, pt.y);
+    return;
+  }
+  if (activeDragPointerId !== e.pointerId) return;
+  if (!latestView || !activeTransport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
+  e.preventDefault();
+
+  const now = performance.now();
+  const dxCss = e.clientX - lastDragClientX;
+  const dyCss = e.clientY - lastDragClientY;
+  const dtMs = Math.max(8, now - lastDragTs);
+  lastDragClientX = e.clientX;
+  lastDragClientY = e.clientY;
+  lastDragTs = now;
+
+  const rect = canvas.getBoundingClientRect();
+  if (targeting) {
+    const kind = getTargetingInputKind(targeting);
+    if (kind !== 'tap') {
+      const bounds = kind === 'drag_pos' ? getPlayBounds(latestView) : null;
+      qqControls.applyRelativeDrag(dxCss, dyCss, dtMs, rect, { updateAngle: false, clampBounds: bounds });
+    }
+  } else if (latestView.phase === 'placing') {
+    const b = getPlayBounds(latestView);
+    const clampBounds = latestView.kitchenOnlyPlacement
+      ? { left: b.left + 8, right: b.left + b.width * 0.25, top: b.top + 8, bottom: b.bottom - 8 }
+      : { left: b.left + 8, right: b.right - 8, top: b.top + 8, bottom: b.bottom - 8 };
+    qqControls.applyRelativeDrag(dxCss, dyCss, dtMs, rect, { updateAngle: false, clampBounds });
+    syncMobileActionPad();
+  } else if (latestView.phase === 'aiming' && canShootNow(latestView) && !qqControls.state.locked) {
+    qqControls.applyRelativeDrag(dxCss, dyCss, dtMs, rect, { updateAngle: true });
+  }
+}, { passive: false });
+
+function releaseTouchDrag(e) {
+  if (activeDragPointerId !== e.pointerId) return;
+  activeDragPointerId = null;
+  try { canvas.releasePointerCapture(e.pointerId); } catch {}
+}
+window.addEventListener('pointerup', releaseTouchDrag);
+window.addEventListener('pointercancel', releaseTouchDrag);
+
+canvas.addEventListener('pointerdown', (e) => {
   sfx.ensure();
-  if (e.button === 2) {
-    if (!qqControls.onCanvasRightClick() && targeting) {
-      targeting = null;
-      updateUI();
+  if (e.pointerType === 'mouse') {
+    qqControls.setInputMode('mouse');
+    if (e.button === 2) {
+      if (!qqControls.onCanvasRightClick() && targeting) {
+        targeting = null;
+        updateUI();
+      }
+      return;
+    }
+    if (e.button !== 0) return;
+    if (!latestView || !activeTransport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
+    if (presentationQueue.isBusy()) return;
+
+    const pt = getCanvasCoords(e);
+    if (targeting) {
+      handleTargetingMouseDown(pt.x, pt.y, false);
+      return;
+    }
+    if (latestView.phase === 'placing') {
+      const res = activeTransport.sendCommand({ type: 'place_cue', x: pt.x, y: pt.y });
+      if (!res.ok && res.error) {
+        presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.95 });
+      }
+      return;
+    }
+    if (latestView.phase === 'aiming') {
+      if (!canShootNow(latestView)) {
+        presentationQueue.enqueue({ title: '本回合出杆权已用完！可出牌或点【结束回合】', color: '#fbbf24', duration: 0.95 });
+        return;
+      }
+      qqControls.onCanvasLeftClick(pt.x, pt.y);
     }
     return;
   }
-  if (e.button !== 0) return;
+
+  // Touch / Pen input: single-finger relative drag (never occluded by finger!) + direct tap for ball/pocket targets
+  e.preventDefault();
+  qqControls.setInputMode('touch');
+  closeAllMobilePopovers();
+
   if (!latestView || !activeTransport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
   if (presentationQueue.isBusy()) return;
 
-  const pt = getCanvasCoords(e);
-  if (targeting) {
-    handleTargetingMouseDown(pt.x, pt.y);
+  if (targeting && getTargetingInputKind(targeting) === 'tap') {
+    const pt = getCanvasCoords(e);
+    handleTargetingMouseDown(pt.x, pt.y, true);
     return;
   }
-  if (latestView.phase === 'placing') {
-    const res = activeTransport.sendCommand({ type: 'place_cue', x: pt.x, y: pt.y });
-    if (!res.ok && res.error) {
-      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.95 });
-    }
-    return;
-  }
-  if (latestView.phase === 'aiming') {
-    if (!canShootNow(latestView)) {
-      presentationQueue.enqueue({ title: '本回合出杆权已用完！可出牌或点【结束回合】', color: '#fbbf24', duration: 0.95 });
-      return;
-    }
-    qqControls.onCanvasLeftClick(pt.x, pt.y);
-  }
+
+  // Ignore secondary palm/thumb touches while a primary drag finger is active
+  if (activeDragPointerId !== null) return;
+  activeDragPointerId = e.pointerId;
+  lastDragClientX = e.clientX;
+  lastDragClientY = e.clientY;
+  lastDragTs = performance.now();
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
 });
 
 window.addEventListener('keydown', (e) => {
@@ -1542,6 +2004,9 @@ function startLocalMode(mode) {
   closeModal('gameOverModal');
   closeModal('privacyCurtain');
   document.getElementById('lobbyOverlay').classList.add('hidden');
+  lastAimResetKey = '';
+  closeAllMobilePopovers();
+  syncRotateOverlay();
   localTransport.startNewGame(mode);
 }
 
@@ -1670,7 +2135,168 @@ window.addEventListener('click', (e) => {
   if (!e.target.closest('#emoteWrap')) {
     emotePopover.classList.remove('open');
   }
+  if (!e.target.closest('#mobileMenuBtn') && !e.target.closest('#miniToolsBar')) {
+    document.getElementById('miniToolsBar')?.classList.remove('mobile-menu-open');
+  }
+  if (!e.target.closest('#mobileTrapBtn') && !e.target.closest('#mobileTrapPopover')) {
+    document.getElementById('mobileTrapPopover')?.classList.remove('open');
+  }
+  if (!e.target.closest('#mobileSpinToggle') && !e.target.closest('#qqSpinPopover')) {
+    document.getElementById('qqSpinPopover')?.classList.remove('open');
+  }
 });
+
+// Mobile Drawer, Right Action Rail, Spin Popover, Trap Popover & Fullscreen Wiring
+document.getElementById('mobileHandToggle')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+  setMobileHandOpen(!mobileHandOpen);
+});
+document.getElementById('mobileHandCloseBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setMobileHandOpen(false);
+});
+document.getElementById('mciCloseBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  inspectedHandIndex = null;
+  if (latestView) renderHand(latestView.localSide || 'p1');
+});
+document.getElementById('mciPlayBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+  if (!latestView || inspectedHandIndex == null) return;
+  const viewSide = latestView.localSide || 'p1';
+  onHumanCardClick(viewSide, inspectedHandIndex);
+});
+
+document.getElementById('mobilePrimaryBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+  qqControls.setInputMode('touch');
+  closeAllMobilePopovers();
+  if (!latestView || !activeTransport.isHumanTurn() || latestView.phase === 'simulating' || latestView.phase === 'gameover') return;
+  if (presentationQueue.isBusy()) return;
+
+  if (targeting) {
+    const cid = targeting.effectiveCardId || targeting.cardId;
+    if (cid === 'freeze_balls' || cid === 'powder_keg') {
+      const sel = targeting.selectedBallIds || [];
+      if (sel.length === 0) return;
+      const { cardIndex } = targeting;
+      targeting = null;
+      activeTransport.sendCommand({ type: 'play_card', handIndex: cardIndex, payload: { ballIds: [...sel] } });
+      updateUI();
+      return;
+    }
+    if (getTargetingInputKind(targeting) !== 'tap') {
+      handleTargetingMouseDown(qqControls.state.mouseX, qqControls.state.mouseY, true);
+    }
+    return;
+  }
+
+  if (latestView.phase === 'placing') {
+    const res = activeTransport.sendCommand({
+      type: 'place_cue',
+      x: qqControls.state.mouseX,
+      y: qqControls.state.mouseY,
+    });
+    if (!res.ok && res.error) {
+      presentationQueue.enqueue({ title: res.error, color: '#fb7185', duration: 0.95 });
+    }
+    return;
+  }
+
+  if (latestView.phase === 'aiming' && canShootNow(latestView)) {
+    if (!qqControls.state.locked) {
+      qqControls.lockAim();
+    } else {
+      qqControls.fireLockedShot();
+    }
+    syncMobileActionPad();
+  }
+});
+
+document.getElementById('mobileCancelBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+  if (targeting) {
+    targeting = null;
+    updateUI();
+    return;
+  }
+  if (qqControls.state.locked) {
+    qqControls.unlockAim();
+    syncMobileActionPad();
+  }
+});
+
+document.getElementById('mobileSpinToggle')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  sfx.ensure();
+  const pop = document.getElementById('qqSpinPopover');
+  if (!pop) return;
+  const willOpen = !pop.classList.contains('open');
+  closeAllMobilePopovers();
+  if (willOpen) pop.classList.add('open');
+});
+document.getElementById('mobileSpinCloseBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('qqSpinPopover')?.classList.remove('open');
+});
+
+document.getElementById('mobileTrapBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pop = document.getElementById('mobileTrapPopover');
+  if (!pop) return;
+  const willOpen = !pop.classList.contains('open');
+  closeAllMobilePopovers();
+  if (willOpen) {
+    renderMobileTrapOverview();
+    pop.classList.add('open');
+  }
+});
+document.getElementById('closeMobileTrapBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  document.getElementById('mobileTrapPopover')?.classList.remove('open');
+});
+
+document.getElementById('mobileMenuBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const bar = document.getElementById('miniToolsBar');
+  if (!bar) return;
+  const willOpen = !bar.classList.contains('mobile-menu-open');
+  closeAllMobilePopovers();
+  if (willOpen) bar.classList.add('mobile-menu-open');
+});
+
+// Optional Fullscreen + Landscape Lock button (shown on browsers supporting Fullscreen API, e.g. Android Chrome)
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+if (fullscreenBtn && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+  fullscreenBtn.style.display = 'inline-flex';
+  fullscreenBtn.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(() => {});
+        }
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen rejections
+    }
+  });
+}
+
+mobileCompactMql.addEventListener('change', () => {
+  if (mobileCompactMql.matches) qqControls.setInputMode('touch');
+  if (!mobileCompactMql.matches && mobileHandOpen) setMobileHandOpen(false);
+  updateUI();
+});
+mobilePortraitMql.addEventListener('change', syncRotateOverlay);
+window.addEventListener('resize', syncRotateOverlay);
+window.addEventListener('orientationchange', syncRotateOverlay);
 
 // Toolbar & Game Over actions
 document.getElementById('endTurnBtn').onclick = () => {
@@ -1729,7 +2355,9 @@ function returnToMainLobby() {
   }
   closeModal('gameOverModal');
   closeModal('onlineModal');
+  closeAllMobilePopovers();
   document.getElementById('lobbyOverlay').classList.remove('hidden');
+  syncRotateOverlay();
 }
 
 document.getElementById('gameOverLobbyBtn').onclick = returnToMainLobby;
@@ -1783,7 +2411,7 @@ function loop(ts) {
       canShootNow(latestView) &&
       !targeting &&
       !presentationQueue.isBusy();
-    if (canSendAim && (qqControls.state.mouseInside || qqControls.state.locked)) {
+    if (canSendAim && (qqControls.state.mouseInside || qqControls.state.virtualAimActive || qqControls.state.locked)) {
       const shooter = getActiveShooterBall(latestView);
       if (shooter && !shooter.pocketed) {
         const ghostDist = qqControls.state.locked

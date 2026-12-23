@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>疯癫中八台球 · Crazy Eight Pool</title>
   <link rel="stylesheet" href="./styles/theme.css" />
 </head>
@@ -56,7 +56,6 @@
       <div class="faction-plate p1" id="p1Badge">
         <span class="faction-who">玩家</span>
         <span class="faction-tag" id="p1FactionTag">○ 未定花色</span>
-        <div class="emote-bubble p1" id="p1EmoteBubble"></div>
       </div>
       <div class="ball-rack-mini" id="p1BallsHud"></div>
       <span class="deck-stat" id="p1DeckHud">牌库 47</span>
@@ -67,12 +66,15 @@
       <span class="shot-pill" id="shotBadge">首杆</span>
       <span class="revenge-pill" id="revengeBadge">复仇 +0费/+0牌</span>
       <button class="end-turn-btn" id="endTurnBtn" disabled>⏭ 结束回合</button>
-      <div class="mini-tools">
+      <div class="emote-wrap" id="emoteWrap" style="display:none;">
+        <button class="icon-btn" id="emoteToggleBtn" title="发送快捷互动表情">💬</button>
+        <div class="emote-popover" id="emotePopover"></div>
+      </div>
+      <button class="icon-btn mobile-only-btn" id="mobileTrapBtn" title="查看双方暗谋">🕵️ 0/0</button>
+      <button class="icon-btn mobile-only-btn" id="mobileMenuBtn" title="更多工具菜单">☰</button>
+      <div class="mini-tools" id="miniToolsBar">
         <span class="room-code-chip" id="roomCodeChip" style="display:none;" title="点击复制房间邀请链接">🏠 ------</span>
-        <div class="emote-wrap" id="emoteWrap" style="display:none;">
-          <button class="icon-btn" id="emoteToggleBtn" title="发送快捷互动表情">💬</button>
-          <div class="emote-popover" id="emotePopover"></div>
-        </div>
+        <button class="icon-btn" id="fullscreenBtn" style="display:none;" title="切换全屏">⛶</button>
         <button class="icon-btn" id="feltBtn" title="切换台呢颜色（经典酒红 / 祖母绿）">🎨</button>
         <button class="icon-btn" id="peekAiBtn" title="测试用：透视 AI 暗谋">👁</button>
         <button class="icon-btn" id="soundBtn" title="开关音效">🔊</button>
@@ -89,7 +91,6 @@
       <div class="faction-plate p2" id="p2Badge">
         <span class="faction-who">AI</span>
         <span class="faction-tag" id="p2FactionTag">○ 未定花色</span>
-        <div class="emote-bubble p2" id="p2EmoteBubble"></div>
       </div>
       <div class="mana-crystal-box" id="p2ManaPill" title="对手法力水晶">
         <span class="mana-gem-lg">💎</span>
@@ -97,6 +98,21 @@
       </div>
     </div>
   </header>
+
+  <!-- HIGH-VISIBILITY EMOTE SPEECH BUBBLES (NEVER BLOCK TABLE PLAY AREA) -->
+  <div class="emote-toast-layer" aria-live="polite">
+    <div class="emote-bubble p1" id="p1EmoteBubble"></div>
+    <div class="emote-bubble p2" id="p2EmoteBubble"></div>
+  </div>
+
+  <!-- MOBILE TRAP OVERVIEW POPOVER -->
+  <div class="mobile-trap-popover" id="mobileTrapPopover">
+    <div class="mobile-pop-head">
+      <span>🕵️ 场上暗谋一览</span>
+      <button class="icon-btn" id="closeMobileTrapBtn">✕</button>
+    </div>
+    <div class="mobile-trap-body" id="mobileTrapBody"></div>
+  </div>
 
   <!-- CONTEXT STRIP -->
   <div class="context-strip" id="promptBanner">
@@ -134,16 +150,44 @@
   </main>
 
   <!-- BOTTOM AREA: HEARTHSTONE HAND DOCK + UNCLIPPED CLASSIC QQ BILLIARDS CONTROL PANEL -->
-  <section class="bottom-bar">
-    <div class="hand-dock">
+  <section class="bottom-bar" id="bottomBar">
+    <!-- MOBILE FLOATING HAND TOGGLE PILL -->
+    <button class="mobile-hand-toggle" id="mobileHandToggle" type="button">
+      <span class="mht-cards" id="mobileHandToggleLabel">🃏 手牌 (0)</span>
+      <span class="mht-mana" id="mobileHandManaBadge">💎 3 / 3</span>
+    </button>
+
+    <div class="hand-dock" id="handDock">
+      <!-- MOBILE SINGLE-CARD INSPECTOR & CONFIRM BAR -->
+      <div class="mobile-card-inspector" id="mobileCardInspector">
+        <div class="mci-info">
+          <div class="mci-title" id="mciTitle"></div>
+          <div class="mci-desc" id="mciDesc"></div>
+        </div>
+        <div class="mci-actions">
+          <button class="end-turn-btn mci-play-btn" id="mciPlayBtn" type="button">⚡ 打出</button>
+          <span class="mci-reason" id="mciReason" style="display:none;"></span>
+          <button class="icon-btn mci-close-btn" id="mciCloseBtn" type="button">✕</button>
+        </div>
+      </div>
+
       <div class="hand-meta">
-        <span id="handTitleText">🃏 手牌（悬停看完整规则 · 每杆限 1 张母球形态）</span>
-        <span id="roundCountText">第 1 轮 · 场上 16/45 球</span>
+        <div class="hand-meta-left">
+          <div class="hand-mana-pill" id="handManaPill" title="己方当前法力水晶">
+            <span class="hand-mana-gem">💎</span>
+            <span class="hand-mana-val" id="handManaHud">3 / 3</span>
+          </div>
+          <span id="handTitleText">🃏 手牌（悬停看完整规则 · 每杆限 1 张母球形态）</span>
+        </div>
+        <div class="hand-meta-right">
+          <span id="roundCountText">第 1 轮 · 场上 16/45 球</span>
+          <button class="icon-btn mobile-only-btn" id="mobileHandCloseBtn" type="button" title="收起手牌">▼ 收起</button>
+        </div>
       </div>
       <div class="hand-cards" id="handCards"></div>
     </div>
 
-    <!-- DEDICATED QQ BILLIARDS CONTROL CONSOLE (NEVER CLIPPED, NEVER BLOCKS TABLE!) -->
+    <!-- DEDICATED QQ BILLIARDS CONTROL CONSOLE (PC BOTTOM-RIGHT / MOBILE RIGHT ACTION RAIL) -->
     <div class="qq-console" id="qqDock">
       <div class="qq-console-title">🎱 QQ 桌球杆法台</div>
       <div class="qq-console-body">
@@ -151,15 +195,38 @@
           <canvas id="qqPowerCanvas" width="68" height="100"></canvas>
           <span class="qq-dock-val" id="qqPowerLabel">点击锁线</span>
         </div>
-        <div class="qq-spin-wrap" title="点击/拖动设置高杆/低杆/左右塞（出杆后自动归零）">
-          <canvas id="qqSpinCanvas" width="84" height="84"></canvas>
-          <span class="qq-dock-val" id="qqSpinLabel">中杆</span>
+
+        <!-- MOBILE RIGHT-RAIL PRIMARY/CANCEL/SPIN TRIGGER -->
+        <div class="mobile-action-pad" id="mobileActionPad">
+          <button class="mobile-primary-btn" id="mobilePrimaryBtn" type="button">
+            <span class="mpb-icon" id="mpbIcon">🔒</span>
+            <span class="mpb-text" id="mpbText">锁线</span>
+          </button>
+          <button class="mobile-cancel-btn" id="mobileCancelBtn" type="button" style="display:none;">✕ 取消</button>
+          <button class="mobile-spin-toggle" id="mobileSpinToggle" type="button" title="设置加塞与抬杆扎杆">
+            <span class="mst-ball"><span class="mst-dot" id="mobileSpinDot"></span></span>
+            <span class="mst-text" id="mobileSpinText">中杆</span>
+          </button>
         </div>
-        <div class="qq-elev-wrap" title="拖动设置抬杆扎杆角度 0°~70°（配左右塞打香蕉弧线，出杆后自动归零）">
-          <canvas id="qqElevCanvas" width="70" height="70"></canvas>
-          <div class="qq-elev-foot">
-            <span class="qq-dock-val" id="qqElevLabel">0°</span>
-            <button class="qq-reset-btn" id="qqResetBtn" title="归零加塞与角度">归零</button>
+
+        <!-- SPIN & ELEVATION CONTROLS (INLINE ON PC / POPOVER ON MOBILE) -->
+        <div class="qq-spin-popover" id="qqSpinPopover">
+          <div class="mobile-pop-head mobile-only-flex">
+            <span>⚪ 加塞 & 抬杆扎杆</span>
+            <button class="icon-btn" id="mobileSpinCloseBtn" type="button">✕</button>
+          </div>
+          <div class="qq-spin-popover-body">
+            <div class="qq-spin-wrap" title="点击/拖动设置高杆/低杆/左右塞（出杆后自动归零）">
+              <canvas id="qqSpinCanvas" width="84" height="84"></canvas>
+              <span class="qq-dock-val" id="qqSpinLabel">中杆</span>
+            </div>
+            <div class="qq-elev-wrap" title="拖动设置抬杆扎杆角度 0°~70°（配左右塞打香蕉弧线，出杆后自动归零）">
+              <canvas id="qqElevCanvas" width="70" height="70"></canvas>
+              <div class="qq-elev-foot">
+                <span class="qq-dock-val" id="qqElevLabel">0°</span>
+                <button class="qq-reset-btn" id="qqResetBtn" title="归零加塞与角度">归零</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -287,6 +354,16 @@
       <button class="end-turn-btn" id="gameOverRestartBtn">🔄 再来一局</button>
       <button class="pill-btn" id="gameOverLobbyBtn">🏠 返回大厅</button>
     </div>
+  </div>
+</div>
+
+<!-- PORTRAIT ROTATE-TO-LANDSCAPE GUIDE (ONLY DURING ACTIVE IN-GAME MATCH) -->
+<div class="rotate-overlay" id="rotateOverlay" aria-hidden="true">
+  <div class="rotate-card">
+    <div class="rotate-phone-icon">📱</div>
+    <h2>请横屏游玩</h2>
+    <p>将手机横过来，即可畅享大屏球桌与单指防遮挡精准瞄准！</p>
+    <p class="rotate-sub">（若系统锁了竖屏方向，请先在控制中心关闭「竖屏锁定」）</p>
   </div>
 </div>
 

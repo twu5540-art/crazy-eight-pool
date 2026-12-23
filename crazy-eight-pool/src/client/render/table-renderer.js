@@ -443,7 +443,7 @@ export function createTableRenderer(canvas) {
   // Classic PC QQ-Billiards Aiming Overlay:
   // 1:1 4-dot Ghost Ball at cursor (or locked distance) + fine dotted line + maple cue stick.
   // ZERO collision snap, ZERO post-collision deflection arrow, ZERO rail reflection!
-  function drawQQAimOverlay(state, cue, angle, power, locked, ghostDist, isHuman) {
+  function drawQQAimOverlay(state, cue, angle, power, locked, ghostDist, isHuman, isTouchMode = false) {
     const ux = Math.cos(angle);
     const uy = Math.sin(angle);
     const gx = cue.x + ux * ghostDist;
@@ -514,7 +514,9 @@ export function createTableRenderer(canvas) {
 
     // Lock status pill pinned cleanly at top center of rail (NEVER overlaps cue stick!)
     if (isHuman && locked) {
-      const pillText = `🔒 已锁线 · 力度 ${Math.round(power * 100)}%（左键/空格出杆 · 右键取消）`;
+      const pillText = isTouchMode
+        ? `🔒 已锁线 · 力度 ${Math.round(power * 100)}%（点右侧【出杆】击球）`
+        : `🔒 已锁线 · 力度 ${Math.round(power * 100)}%（左键/空格出杆 · 右键取消）`;
       ctx.font = '800 12.5px sans-serif';
       const tw = ctx.measureText(pillText).width + 26;
       const px = CONST.TABLE_CX - tw / 2;
@@ -1453,9 +1455,33 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
 
-      // 5. Targeting Preview
-      if (targeting && qqState.mouseInside && !state.privacyCurtain) {
+      // 5. Targeting Preview (visible on desktop hover OR mobile virtual cursor!)
+      if (targeting && (qqState.mouseInside || qqState.virtualAimActive) && !state.privacyCurtain) {
         renderTargetingPreview(state, targeting, qqState.mouseX, qqState.mouseY, bounds, allPockets);
+        if (qqState.virtualAimActive) {
+          // Subtle non-occluding center reticle for relative-drag targeting
+          const cid = targeting.effectiveCardId || targeting.cardId;
+          const isTapOnly =
+            cid === 'portal_pockets' ||
+            cid === 'call_pocket' ||
+            cid === 'freeze_balls' ||
+            cid === 'powder_keg' ||
+            cid === 'fate_tether' ||
+            (cid === 'overpass' && targeting.step === 2) ||
+            (cid === 'ball_cannon' && targeting.step === 1);
+          if (!isTapOnly) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(254, 240, 138, 0.9)';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(qqState.mouseX - 9, qqState.mouseY); ctx.lineTo(qqState.mouseX - 3, qqState.mouseY);
+            ctx.moveTo(qqState.mouseX + 3, qqState.mouseY); ctx.lineTo(qqState.mouseX + 9, qqState.mouseY);
+            ctx.moveTo(qqState.mouseX, qqState.mouseY - 9); ctx.lineTo(qqState.mouseX, qqState.mouseY - 3);
+            ctx.moveTo(qqState.mouseX, qqState.mouseY + 3); ctx.lineTo(qqState.mouseX, qqState.mouseY + 9);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
       }
 
       // 6. Free Ball Placement Preview (with glowing Break Kitchen zone on Turn 1!)
@@ -1475,7 +1501,11 @@ export function createTableRenderer(canvas) {
           ctx.fillStyle = 'rgba(167, 243, 208, 0.85)';
           ctx.font = '800 13px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('开球自由区 · 点击放白球', bounds.left + kitchenW * 0.5, bounds.top + 26);
+          ctx.fillText(
+            qqState.inputMode === 'touch' ? '开球自由区 · 拖动摆白球' : '开球自由区 · 点击放白球',
+            bounds.left + kitchenW * 0.5,
+            bounds.top + 26
+          );
           ctx.restore();
         }
         const ok = isLegalCueSpot(state, qqState.mouseX, qqState.mouseY, state.kitchenOnlyPlacement);
@@ -1483,6 +1513,14 @@ export function createTableRenderer(canvas) {
         ctx.beginPath(); ctx.arc(qqState.mouseX, qqState.mouseY, r, 0, Math.PI * 2);
         ctx.fillStyle = ok ? 'rgba(255,255,255,0.82)' : 'rgba(239,68,68,0.5)'; ctx.fill();
         ctx.lineWidth = 2.5; ctx.strokeStyle = ok ? '#34d399' : '#ef4444'; ctx.stroke();
+        if (qqState.virtualAimActive) {
+          ctx.beginPath(); ctx.arc(qqState.mouseX, qqState.mouseY, r + 7, 0, Math.PI * 2);
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = ok ? 'rgba(52, 211, 153, 0.85)' : 'rgba(248, 113, 113, 0.85)';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         ctx.restore();
       }
 
@@ -1680,11 +1718,20 @@ export function createTableRenderer(canvas) {
       // 10. Human QQ Billiards Aiming Overlay (supports real cue & free shadow-clone phantom shots!)
       if (isHumanTurn && state.phase === 'aiming' && canShootNow(state) && !targeting && !state.privacyCurtain) {
         const shooter = getActiveShooterBall(state);
-        if (shooter && !shooter.pocketed && (qqState.mouseInside || qqState.locked)) {
+        if (shooter && !shooter.pocketed && (qqState.mouseInside || qqState.virtualAimActive || qqState.locked)) {
           const ghostDist = qqState.locked
             ? qqState.lockedDist
             : Math.max(shooter.r * 2.2, Math.hypot(qqState.mouseX - shooter.x, qqState.mouseY - shooter.y));
-          drawQQAimOverlay(state, shooter, qqState.angle, qqState.power, qqState.locked, ghostDist, true);
+          drawQQAimOverlay(
+            state,
+            shooter,
+            qqState.angle,
+            qqState.power,
+            qqState.locked,
+            ghostDist,
+            true,
+            qqState.inputMode === 'touch'
+          );
         }
       }
 
