@@ -41,7 +41,12 @@ const canvas = document.getElementById('tableCanvas');
 const sfx = createSfx();
 const presentationQueue = createPresentationQueue(
   document.getElementById('centerSplash'),
-  document.getElementById('tableStage')
+  document.getElementById('tableStage'),
+  {
+    onBusyChange() {
+      syncMobileActionPad();
+    },
+  }
 );
 const renderer = createTableRenderer(canvas);
 
@@ -2395,20 +2400,29 @@ localTransport.startNewGame('pve');
 })();
 
 let lastTs = performance.now();
-let lastPresentationBusy = false;
+let lastMobilePadSig = '';
+function getMobilePadStateSig() {
+  const st = latestView;
+  if (!st) return 'none';
+  const tgSig = targeting
+    ? `${targeting.effectiveCardId || targeting.cardId}:${targeting.step}:${(targeting.selectedBallIds || []).length}`
+    : '';
+  return `${st.phase}|${st.turn}|${st.privacyCurtain ? 1 : 0}|${activeTransport.isHumanTurn() ? 1 : 0}|${presentationQueue.isBusy() ? 1 : 0}|${qqControls.state.locked ? 1 : 0}|${canShootNow(st) ? 1 : 0}|${tgSig}`;
+}
 function loop(ts) {
   const dtSec = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   lastTs = ts;
 
   presentationQueue.update(dtSec);
-  const nowPresentationBusy = presentationQueue.isBusy();
-  if (nowPresentationBusy !== lastPresentationBusy) {
-    lastPresentationBusy = nowPresentationBusy;
-    syncMobileActionPad();
-  }
   qqControls.update(dtSec);
   activeTransport.tick(dtSec);
   renderer.update(dtSec, latestView, presentationQueue.isSimFrozen());
+
+  const mobilePadSig = getMobilePadStateSig();
+  if (mobilePadSig !== lastMobilePadSig) {
+    lastMobilePadSig = mobilePadSig;
+    syncMobileActionPad();
+  }
 
   // 12Hz live opponent aim preview broadcast during online aiming phase
   if (currentMode === 'online' && activeTransport === wsTransport && latestView) {

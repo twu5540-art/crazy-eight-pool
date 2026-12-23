@@ -3,9 +3,25 @@
 // 2. Supports `freezeSim: true` so Secrets & Black-8 Shield FREEZE mid-shot physics, announce dramatically,
 //    then resume exact ball momentum the instant the splash fades out!
 
-export function createPresentationQueue(overlayEl, stageEl) {
+export function createPresentationQueue(overlayEl, stageEl, options = {}) {
+  const { onBusyChange = null } = options;
   const queue = [];
   let active = null;
+  let lastNotifiedBusy = false;
+
+  function notifyBusyIfChanged() {
+    const busy = active !== null || queue.length > 0;
+    if (busy !== lastNotifiedBusy) {
+      lastNotifiedBusy = busy;
+      if (onBusyChange) {
+        try {
+          onBusyChange(busy);
+        } catch (err) {
+          console.error('[PresentationQueue] onBusyChange error:', err);
+        }
+      }
+    }
+  }
 
   function syncHitstopClass() {
     if (!stageEl) return;
@@ -38,11 +54,19 @@ export function createPresentationQueue(overlayEl, stageEl) {
     if (queue.length === 0) {
       active = null;
       renderActive();
+      notifyBusyIfChanged();
       return;
     }
     active = queue.shift();
-    if (active.onStart) active.onStart();
+    if (active.onStart) {
+      try {
+        active.onStart();
+      } catch (err) {
+        console.error('[PresentationQueue] onStart error:', err);
+      }
+    }
     renderActive();
+    notifyBusyIfChanged();
   }
 
   return {
@@ -62,6 +86,8 @@ export function createPresentationQueue(overlayEl, stageEl) {
       queue.push(entry);
       if (!active) {
         startNext();
+      } else {
+        notifyBusyIfChanged();
       }
     },
 
@@ -71,7 +97,13 @@ export function createPresentationQueue(overlayEl, stageEl) {
       if (active.elapsed >= active.duration) {
         const finished = active;
         active = null;
-        if (finished.onEnd) finished.onEnd();
+        if (finished.onEnd) {
+          try {
+            finished.onEnd();
+          } catch (err) {
+            console.error('[PresentationQueue] onEnd error:', err);
+          }
+        }
         startNext();
       }
     },
@@ -80,6 +112,7 @@ export function createPresentationQueue(overlayEl, stageEl) {
       queue.length = 0;
       active = null;
       renderActive();
+      notifyBusyIfChanged();
     },
 
     isBusy() {
