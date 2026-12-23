@@ -1537,6 +1537,7 @@ function renderLogs() {
 // CANVAS POINTER & TARGETING INTERACTIONS
 // =========================================================================
 function onHumanCardClick(side, handIndex) {
+  sfx.ensure();
   if (!activeTransport.isHumanTurn() || !latestView || presentationQueue.isBusy()) return;
   const hand = latestView.sides[side]?.hand;
   if (!hand) return;
@@ -2394,11 +2395,17 @@ localTransport.startNewGame('pve');
 })();
 
 let lastTs = performance.now();
+let lastPresentationBusy = false;
 function loop(ts) {
   const dtSec = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
   lastTs = ts;
 
   presentationQueue.update(dtSec);
+  const nowPresentationBusy = presentationQueue.isBusy();
+  if (nowPresentationBusy !== lastPresentationBusy) {
+    lastPresentationBusy = nowPresentationBusy;
+    syncMobileActionPad();
+  }
   qqControls.update(dtSec);
   activeTransport.tick(dtSec);
   renderer.update(dtSec, latestView, presentationQueue.isSimFrozen());

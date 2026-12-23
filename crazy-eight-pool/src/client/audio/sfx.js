@@ -5,6 +5,34 @@ export function createSfx() {
   let enabled = true;
   let lastClackAt = 0;
   let lastRailAt = 0;
+  let unlocked = false;
+  let noiseBuffer = null;
+
+  function getNoiseBuffer(c) {
+    if (noiseBuffer && noiseBuffer.sampleRate === c.sampleRate) return noiseBuffer;
+    const len = Math.floor(c.sampleRate * 0.08);
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+    }
+    noiseBuffer = buf;
+    return buf;
+  }
+
+  function unlockHardware(c) {
+    if (!c) return;
+    try {
+      // 1-sample silent buffer kicks iOS Safari / WeChat WKWebView audio hardware awake
+      const silent = c.createBuffer(1, 1, 22050);
+      const src = c.createBufferSource();
+      src.buffer = silent;
+      src.connect(c.destination);
+      src.start(0);
+    } catch {
+      // Ignore unlock edge cases
+    }
+  }
 
   function ensure() {
     if (!enabled) return null;
@@ -12,10 +40,54 @@ export function createSfx() {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) ctx = new AC();
     }
-    if (ctx && ctx.state === 'suspended') {
+    if (!ctx) return null;
+    if (ctx.state !== 'running') {
+      // Handles both 'suspended' and iOS Safari 'interrupted'
       ctx.resume().catch(() => {});
     }
+    if (!unlocked) {
+      unlocked = true;
+      unlockHardware(ctx);
+    }
     return ctx;
+  }
+
+  function withReadyCtx(playFn) {
+    const c = ensure();
+    if (!c) return;
+    if (c.state === 'running') {
+      playFn(c);
+      return;
+    }
+    c.resume()
+      .then(() => {
+        if (enabled && c.state === 'running') playFn(c);
+      })
+      .catch(() => {});
+  }
+
+  // Global first-gesture unlock so mobile Safari/WeChat/Chrome audio works even in async replay callbacks
+  if (typeof window !== 'undefined') {
+    const gestureUnlock = () => {
+      if (!enabled) return;
+      const c = ensure();
+      if (c && c.state !== 'running') {
+        unlockHardware(c);
+        c.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', gestureUnlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', gestureUnlock, { capture: true, passive: true });
+    window.addEventListener('touchend', gestureUnlock, { capture: true, passive: true });
+    window.addEventListener('click', gestureUnlock, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        unlocked = false;
+        if (ctx && ctx.state !== 'running') {
+          ctx.resume().catch(() => {});
+        }
+      }
+    });
   }
 
   return {
@@ -24,35 +96,67 @@ export function createSfx() {
     ensure,
 
     playCueHit(power = 0.7) {
-      const c = ensure(); if (!c) return;
-      const now = c.currentTime;
-      const osc = c.createOscillator();
-      const gain = c.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(165 + power * 195, now);
-      osc.frequency.exponentialRampToValueAtTime(46, now + 0.08);
-      gain.gain.setValueAtTime(0.32 * Math.max(0.26, power), now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      osc.connect(gain).connect(c.destination);
-      osc.start(now); osc.stop(now + 0.095);
+      withReadyCtx((c) => {
+        const now = c.currentTime;
+        const p = Math.max(0.26, Math.min(1, power));
+
+        // 1. Classic deep maple cue thump (rich on desktop/headphones)
+        const lowOsc = c.createOscillator();
+        const lowGain = c.createGain();
+        lowOsc.type = 'triangle';
+        lowOsc.frequency.setValueAtTime(175 + p * 195, now);
+        lowOsc.frequency.exponentialRampToValueAtTime(52, now + 0.085);
+        lowGain.gain.setValueAtTime(0.34 * p, now);
+        lowGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+        lowOsc.connect(lowGain).connect(c.destination);
+        lowOsc.start(now);
+        lowOsc.stop(now + 0.1);
+
+        // 2. Crisp cue-tip & cue-ball wooden knock (clearly audible on phone micro-speakers!)
+        const knockOsc = c.createOscillator();
+        const knockGain = c.createGain();
+        knockOsc.type = 'sine';
+        knockOsc.frequency.setValueAtTime(760 + p * 520, now);
+        knockOsc.frequency.exponentialRampToValueAtTime(260, now + 0.042);
+        knockGain.gain.setValueAtTime(0.28 * p, now);
+        knockGain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+        knockOsc.connect(knockGain).connect(c.destination);
+        knockOsc.start(now);
+        knockOsc.stop(now + 0.052);
+
+        // 3. Short filtered transient tip-chalk click (gives crisp physical impact)
+        const noise = c.createBufferSource();
+        noise.buffer = getNoiseBuffer(c);
+        const filter = c.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1500 + p * 900, now);
+        filter.Q.setValueAtTime(1.8, now);
+        const nGain = c.createGain();
+        nGain.gain.setValueAtTime(0.26 * p, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+        noise.connect(filter).connect(nGain).connect(c.destination);
+        noise.start(now);
+        noise.stop(now + 0.04);
+      });
     },
 
     playBallClack(intensity = 0.5) {
       const t = performance.now();
       if (t - lastClackAt < 22) return;
       lastClackAt = t;
-      const c = ensure(); if (!c) return;
-      const now = c.currentTime;
-      const v = Math.min(1, Math.max(0.08, intensity));
-      const osc = c.createOscillator();
-      const gain = c.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1950 + Math.random() * 650, now);
-      osc.frequency.exponentialRampToValueAtTime(640, now + 0.03);
-      gain.gain.setValueAtTime(0.2 * v, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
-      osc.connect(gain).connect(c.destination);
-      osc.start(now); osc.stop(now + 0.04);
+      withReadyCtx((c) => {
+        const now = c.currentTime;
+        const v = Math.min(1, Math.max(0.08, intensity));
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(1950 + Math.random() * 650, now);
+        osc.frequency.exponentialRampToValueAtTime(640, now + 0.03);
+        gain.gain.setValueAtTime(0.2 * v, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+        osc.connect(gain).connect(c.destination);
+        osc.start(now); osc.stop(now + 0.04);
+      });
     },
 
     playRail(boing = false) {
