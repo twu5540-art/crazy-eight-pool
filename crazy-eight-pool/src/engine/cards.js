@@ -43,7 +43,7 @@ export const CARD_DEFS = [
     id: 'pinball_bumpers', name: '三维弹珠柱', cost: 3, category: 'toy', catLabel: '物理改桌',
     target: 'pinball_bumpers', icon: '🟣', requiresFaction: false,
     shortDesc: '手动立2根弹珠柱（5耐久）',
-    fullDesc: '在远离所有袋口/地洞(≥110px)的空位手动点选2处立起高弹街机弹珠柱（各耐撞5次，全场上限3根），球撞上瞬间强力弹飞！',
+    fullDesc: '在远离所有袋口/地洞(≥110px)的空位手动点选2处立起高弹街机弹珠柱（各耐撞5次，全场上限6根），球撞上瞬间强力弹飞！',
   },
   {
     id: 'ball_cannon', name: '台球加农炮', cost: 3, category: 'toy', catLabel: '物理玩具',
@@ -96,8 +96,8 @@ export const CARD_DEFS = [
   {
     id: 'tornado_sweep', name: '龙卷风过境', cost: 6, category: 'toy', catLabel: '物理大招',
     target: 'tornado_sweep', icon: '🌪️', requiresFaction: false,
-    shortDesc: '龙卷风游走3秒卷起甩飞群球',
-    fullDesc: '选起点与方向放出狂暴龙卷风：在台面反弹游走3秒，强力卷起沿途群球旋转并猛烈甩飞！',
+    shortDesc: '大龙卷游走卷球 · 散场猛甩',
+    fullDesc: '选起点与方向放出狂暴大龙卷风：游走3.6秒强力卷起沿途群球随风公转，消散瞬间将风圈内群球猛烈离心甩飞！',
   },
   {
     id: 'snowball_trio', name: '雪崩三连', cost: 8, category: 'toy', catLabel: '物理大招',
@@ -230,10 +230,10 @@ export const CARD_DEFS = [
     fullDesc: '定花色后可用：从白球选方向射出细激光，撞库边反射3次！光束内最多4颗己球合法进袋，敌球向两侧炸飞（绕过黑8/白球/金球）。',
   },
   {
-    id: 'double_cast', name: '买一送一', cost: 2, category: 'troll', catLabel: '联动增幅',
+    id: 'double_cast', name: '买一送一', cost: 4, category: 'troll', catLabel: '联动增幅',
     target: 'none', icon: '🪞', requiresFaction: false,
-    shortDesc: '本回合下张牌效果双倍狂暴',
-    fullDesc: '激活双倍连招态：本回合你打出的下一张技能牌触发双倍狂暴效果（如6雪球、10连发加特林、4影分身、6折激光、双倍持续等；不消耗于大乐透/乾坤/金盆洗手）！',
+    shortDesc: '下张牌打出后送0费复制品',
+    fullDesc: '激活买一送一：本回合你打出的下一张手牌生效后，立刻送你1张本回合0费临时复制品（可重选目标/打完一杆再用，回合结束消失）！',
   },
   {
     id: 'egg_enemy', name: '滚蛋吧！', cost: 3, category: 'troll', catLabel: '搞心态',
@@ -479,7 +479,8 @@ export function getActiveBallCount(state) {
   return state.balls.filter(b => !b.pocketed).length;
 }
 
-export function getEffectiveCardCost(state, side, cardDef) {
+export function getEffectiveCardCost(state, side, cardDef, isBonus = false) {
+  if (isBonus) return 0;
   if (!state) return cardDef.cost;
   const s = state.sides[side];
   return Math.max(0, cardDef.cost - (s.turnCardDiscount || 0));

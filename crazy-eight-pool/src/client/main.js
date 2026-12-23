@@ -681,10 +681,15 @@ function runVisualEventNow(ev) {
       renderer.addShake(10);
       renderer.spawnRing(ev.x, ev.y, (ev.r || 76) + 28, '#38bdf8', 5, 0.65);
       break;
-    case 'tornado_end':
-      renderer.spawnRing(ev.x, ev.y, 70, '#bae6fd', 4, 0.45);
-      renderer.spawnSparks(ev.x, ev.y, '#e0f2fe', 16);
+    case 'tornado_end': {
+      const endR = (ev.r || CONST.TORNADO_R) + 42;
+      renderer.spawnRing(ev.x, ev.y, endR, '#38bdf8', 5.5, 0.58);
+      if (ev.flungCount > 0) {
+        renderer.spawnRing(ev.x, ev.y, endR + 36, '#e0f2fe', 3.5, 0.48);
+      }
+      renderer.spawnSparks(ev.x, ev.y, '#e0f2fe', 28);
       break;
+    }
     case 'vfx_cannon':
       sfx.playExplosion();
       renderer.addShake(11);
@@ -1096,12 +1101,20 @@ function updateUI() {
   const mobileHandLabel = document.getElementById('mobileHandToggleLabel');
   const mobileHandMana = document.getElementById('mobileHandManaBadge');
   const mobileHandToggle = document.getElementById('mobileHandToggle');
-  if (mobileHandLabel) mobileHandLabel.textContent = `🃏 手牌 (${mySideData.handCount})`;
+  const myBonusList = Array.isArray(mySideData.freeBonusCards) ? mySideData.freeBonusCards : [];
+  const myBonusCount = mySideData.freeBonusCount || myBonusList.length || 0;
+  if (mobileHandLabel) {
+    mobileHandLabel.textContent = `🃏 手牌 (${mySideData.handCount}${myBonusCount > 0 ? `+${myBonusCount}赠` : ''})`;
+  }
   if (mobileHandMana) mobileHandMana.textContent = `💎 ${myManaText}`;
   if (mobileHandToggle) {
-    const playableCount = activeTransport.isHumanTurn() && Array.isArray(mySideData.hand)
+    const handPlayable = activeTransport.isHumanTurn() && Array.isArray(mySideData.hand)
       ? mySideData.hand.filter(cid => !getCardPlayBlockReason(st, mySide, cid)).length
       : 0;
+    const bonusPlayable = activeTransport.isHumanTurn()
+      ? myBonusList.filter(cid => !getCardPlayBlockReason(st, mySide, cid, { isBonus: true })).length
+      : 0;
+    const playableCount = handPlayable + bonusPlayable;
     mobileHandToggle.classList.toggle('has-playable', playableCount > 0 && st.phase !== 'simulating' && st.phase !== 'gameover');
     mobileHandToggle.classList.toggle('overcharged', mySideData.mana > mySideData.effectiveMaxMana);
   }
@@ -1110,7 +1123,7 @@ function updateUI() {
   document.getElementById('p2DeckHud').textContent = isOnline ? `手牌${p2.handCount} · 库${p2.deckCount}` : `手牌 ${p2.handCount}`;
 
   document.getElementById('handTitleText').textContent =
-    `🃏 ${sideLabel(st, mySide)} 手牌 (${st.sides[mySide].handCount}/${CONST.HAND_LIMIT}) · ${isMobileCompactLayout() ? '点卡看详情再打出' : '悬停查看详细说明'}`;
+    `🃏 ${sideLabel(st, mySide)} 手牌 (${st.sides[mySide].handCount}/${CONST.HAND_LIMIT}${myBonusCount > 0 ? ` + ${myBonusCount} 张0费赠品` : ''}) · ${isMobileCompactLayout() ? '点卡看详情再打出' : '悬停查看详细说明'}`;
   document.getElementById('roundCountText').textContent =
     `第 ${st.roundNumber} 轮 · 场上 ${getActiveBallCount(st)}/${CONST.MAX_ON_TABLE_BALLS} 球`;
 
@@ -1233,25 +1246,28 @@ function renderMobileCardInspector() {
   }
   const viewSide = st.localSide || 'p1';
   const hand = st.sides[viewSide]?.hand;
-  if (!hand || !hand[inspectedHandIndex]) {
+  const bonusCards = Array.isArray(st.sides[viewSide]?.freeBonusCards) ? st.sides[viewSide].freeBonusCards : [];
+  const totalCards = (hand ? hand.length : 0) + bonusCards.length;
+  if (!hand || inspectedHandIndex >= totalCards) {
     inspectedHandIndex = null;
     inspector.classList.remove('open');
     return;
   }
-  const cid = hand[inspectedHandIndex];
+  const isBonus = inspectedHandIndex >= hand.length;
+  const cid = isBonus ? bonusCards[inspectedHandIndex - hand.length] : hand[inspectedHandIndex];
   const def = CARD_MAP[cid];
-  const effCost = getEffectiveCardCost(st, viewSide, def);
+  const effCost = getEffectiveCardCost(st, viewSide, def, isBonus);
   const blockReason = !activeTransport.isHumanTurn()
     ? '等待己方回合'
-    : getCardPlayBlockReason(st, viewSide, cid);
+    : getCardPlayBlockReason(st, viewSide, cid, { isBonus });
   const oppLastId = cid === 'copy_homework' ? st.sides[getOpponent(viewSide)]?.prevTurnLastCard : null;
   const copiedDef = oppLastId && CARD_MAP[oppLastId] ? CARD_MAP[oppLastId] : null;
   const effectiveDef = copiedDef || def;
 
   document.getElementById('mciTitle').innerHTML =
-    `<span class="mci-cost">${effCost}💎</span> ${def.icon} ${def.name} <span class="card-cat cat-${def.category}">${def.catLabel}</span>`;
+    `<span class="mci-cost">${effCost}💎</span> ${isBonus ? '🪞' : ''}${def.icon} ${def.name} ${isBonus ? '<span class="card-bonus-tag">0费赠</span>' : `<span class="card-cat cat-${def.category}">${def.catLabel}</span>`}`;
   document.getElementById('mciDesc').textContent =
-    copiedDef ? `${def.fullDesc} ｜ 当前可抄：【${copiedDef.name}】${copiedDef.fullDesc}` : def.fullDesc;
+    `${isBonus ? '【买一送一 0 费临时复制品 · 本回合结束消失】' : ''}${copiedDef ? `${def.fullDesc} ｜ 当前可抄：【${copiedDef.name}】${copiedDef.fullDesc}` : def.fullDesc}`;
 
   const playBtn = document.getElementById('mciPlayBtn');
   const reasonEl = document.getElementById('mciReason');
@@ -1282,11 +1298,11 @@ function renderBanner() {
     chips.push(`<span class="mod-chip gold">🔥 狂热时刻(R${st.roundNumber}·+2费/抽2)</span>`);
   }
   if (st.doubleCastActive) {
-    chips.push(`<span class="mod-chip cue">🪞 买一送一·下张双倍</span>`);
+    chips.push(`<span class="mod-chip cue">🪞 买一送一·下张送0费</span>`);
   }
   if (st.activeCueCard) {
     const def = CARD_MAP[st.activeCueCard];
-    chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}${st.activeCueDoubled ? '×2' : ''}</span>`);
+    chips.push(`<span class="mod-chip cue">${def.icon} ${def.name}</span>`);
   }
   if (st.blackHolePartyTurn) chips.push(`<span class="mod-chip table">🌀 黑洞狂欢</span>`);
   if ((st.iceTableTurnsLeft || 0) > 0 || st.iceTableTurn) {
@@ -1387,7 +1403,7 @@ function renderBanner() {
       table_quake: '🌋 点击方向倾斜震动整张球桌，全场球同步滚冲！',
       tornado_sweep: targeting.step === 1
         ? '🌪️ 第 1 步：点击台面选择龙卷风起点'
-        : '🌪️ 第 2 步：点击方向放出龙卷风游走 3 秒！',
+        : '🌪️ 第 2 步：点击方向放出大龙卷风（3.6秒卷球+散场甩飞）！',
       ball_cannon: targeting.step === 1
         ? '💣 第 1 步：点击台面任意 1 颗未冻结彩球装填炮弹'
         : '💣 第 2 步：点击发射方向高速轰出（炮弹自身不进袋）！',
@@ -1483,35 +1499,37 @@ function renderHand(viewSide) {
   }
 
   const hand = st.sides[viewSide].hand;
-  if (inspectedHandIndex != null && inspectedHandIndex >= hand.length) {
+  const bonusCards = Array.isArray(st.sides[viewSide].freeBonusCards) ? st.sides[viewSide].freeBonusCards : [];
+  const totalSlots = hand.length + bonusCards.length;
+  if (inspectedHandIndex != null && inspectedHandIndex >= totalSlots) {
     inspectedHandIndex = null;
   }
   const compactMode = isMobileCompactLayout();
 
-  hand.forEach((cid, idx) => {
+  const renderCardSlot = (cid, idx, isBonus) => {
     const def = CARD_MAP[cid];
-    const effCost = getEffectiveCardCost(st, viewSide, def);
-    const isDiscounted = effCost < def.cost;
+    const effCost = getEffectiveCardCost(st, viewSide, def, isBonus);
+    const isDiscounted = !isBonus && effCost < def.cost;
     const blockReason = !activeTransport.isHumanTurn()
       ? '等待回合'
-      : getCardPlayBlockReason(st, viewSide, cid);
+      : getCardPlayBlockReason(st, viewSide, cid, { isBonus });
     const isSelected = (targeting && targeting.cardIndex === idx) || (compactMode && inspectedHandIndex === idx);
     const oppLastId = cid === 'copy_homework' ? st.sides[getOpponent(viewSide)]?.prevTurnLastCard : null;
     const copiedDef = oppLastId && CARD_MAP[oppLastId] ? CARD_MAP[oppLastId] : null;
     const shortDisplay = copiedDef ? `抄:${copiedDef.icon}${copiedDef.name}` : def.shortDesc;
 
     const cardEl = document.createElement('div');
-    cardEl.className = `card ${blockReason ? 'disabled' : ''} ${isSelected ? 'selected' : ''}`;
+    cardEl.className = `card ${isBonus ? 'bonus-card' : ''} ${blockReason ? 'disabled' : ''} ${isSelected ? 'selected' : ''}`;
     cardEl.innerHTML = `
       <div class="card-top">
-        <span class="card-cost ${isDiscounted ? 'discounted' : effCost === 0 ? 'zero' : ''}">${effCost}</span>
-        <span class="card-cat cat-${def.category}">${def.catLabel}</span>
+        <span class="card-cost ${isBonus ? 'bonus' : isDiscounted ? 'discounted' : effCost === 0 ? 'zero' : ''}">${effCost}</span>
+        ${isBonus ? '<span class="card-bonus-tag">🪞0费赠</span>' : `<span class="card-cat cat-${def.category}">${def.catLabel}</span>`}
       </div>
       <div class="card-icon">${def.icon}</div>
       <div class="card-title">${def.name}</div>
       <div class="card-short">${shortDisplay}</div>
       ${blockReason ? `<div class="card-reason">${blockReason}</div>` : ''}
-      <div class="card-tooltip"><strong>${def.icon} ${def.name}（${def.cost}费）</strong><br/>${def.fullDesc}${copiedDef ? `<br/><br/>当前可抄：<strong>${copiedDef.icon} ${copiedDef.name}</strong> — ${copiedDef.fullDesc}` : ''}</div>
+      <div class="card-tooltip"><strong>${isBonus ? '🪞' : ''}${def.icon} ${def.name}（${isBonus ? '0费临时赠品' : `${def.cost}费`}）</strong><br/>${isBonus ? '买一送一赠送 · 本回合结束消失。<br/>' : ''}${def.fullDesc}${copiedDef ? `<br/><br/>当前可抄：<strong>${copiedDef.icon} ${copiedDef.name}</strong> — ${copiedDef.fullDesc}` : ''}</div>
     `;
     if (compactMode) {
       // Mobile drawer: 1st tap inspects full rules (even disabled cards!), 2nd tap or [打出] button plays!
@@ -1528,7 +1546,10 @@ function renderHand(viewSide) {
       cardEl.onclick = () => onHumanCardClick(viewSide, idx);
     }
     container.appendChild(cardEl);
-  });
+  };
+
+  hand.forEach((cid, idx) => renderCardSlot(cid, idx, false));
+  bonusCards.forEach((cid, bIdx) => renderCardSlot(cid, hand.length + bIdx, true));
 
   renderMobileCardInspector();
 }
@@ -1546,11 +1567,13 @@ function onHumanCardClick(side, handIndex) {
   sfx.ensure();
   if (!activeTransport.isHumanTurn() || !latestView || presentationQueue.isBusy()) return;
   const hand = latestView.sides[side]?.hand;
+  const bonusCards = Array.isArray(latestView.sides[side]?.freeBonusCards) ? latestView.sides[side].freeBonusCards : [];
   if (!hand) return;
-  const cid = hand[handIndex];
+  const isBonus = handIndex >= hand.length;
+  const cid = isBonus ? bonusCards[handIndex - hand.length] : hand[handIndex];
   if (!cid) return;
   const def = CARD_MAP[cid];
-  if (getCardPlayBlockReason(latestView, side, cid)) return;
+  if (getCardPlayBlockReason(latestView, side, cid, { isBonus })) return;
 
   if (targeting && targeting.cardIndex === handIndex) {
     targeting = null;

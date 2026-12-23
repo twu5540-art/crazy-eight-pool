@@ -476,6 +476,15 @@ canvas#tableCanvas.show-cursor { cursor: crosshair; }
   box-shadow: 0 0 22px rgba(251, 191, 36, 0.78) !important;
 }
 .card.disabled { opacity: 0.44; cursor: not-allowed; filter: saturate(0.45); }
+.card.bonus-card {
+  border-color: #f472b6;
+  background: linear-gradient(180deg, rgba(80, 18, 56, 0.96), rgba(30, 14, 34, 0.98));
+  box-shadow: 0 0 14px rgba(244, 114, 182, 0.48), inset 0 0 10px rgba(251, 191, 36, 0.16);
+}
+.card.bonus-card:hover:not(.disabled) {
+  border-color: #f9a8d4;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.75), 0 0 20px rgba(244, 114, 182, 0.75);
+}
 .card-top { width: 100%; display: flex; justify-content: space-between; align-items: center; }
 .card-cost {
   width: 24px; height: 24px; border-radius: 50%;
@@ -486,6 +495,14 @@ canvas#tableCanvas.show-cursor { cursor: crosshair; }
 }
 .card-cost.zero { background: linear-gradient(135deg, #34d399, #059669); }
 .card-cost.discounted { background: linear-gradient(135deg, #4ade80, #16a34a); }
+.card-cost.bonus {
+  background: linear-gradient(135deg, #f472b6, #db2777);
+  box-shadow: 0 0 10px rgba(244, 114, 182, 0.75);
+}
+.card-bonus-tag {
+  font-size: 9px; font-weight: 900; padding: 1px 5px; border-radius: 999px;
+  background: rgba(244, 114, 182, 0.28); color: #fbcfe8; border: 1px solid rgba(244, 114, 182, 0.7);
+}
 
 .card-cat { font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px; }
 .cat-toy { background: rgba(56, 189, 248, 0.2); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.5); }

@@ -1053,37 +1053,123 @@ test('26. M5 Egg-Shaped Balls (滚蛋吧！): 2 enemy turns, wobble/deflect/side
   assert.equal(state.eggDebuff, null, 'After 2nd P2 turn, eggDebuff must expire');
 });
 
-test('27. M5 Double Cast (买一送一): doubles Snowball Trio (x6), Star Laser (6 bounces) & skips swap_factions', () => {
+test('27. M5 True Buy-One-Get-One (买一送一 4-cost): grants 0-cost temp copy (incl. high-cost & self), zero discard pollution, privacy-safe & turn expiry', () => {
   const { state } = createGame({ mode: 'pvp', seed: 1103 });
   readyAiming(state);
   state.sides.p1.faction = 'solid';
   state.sides.p2.faction = 'stripe';
-  state.sides.p1.mana = 10;
-  state.sides.p1.hand = ['double_cast', 'swap_factions', 'snowball_trio'];
+  state.sides.p1.mana = 12;
+  state.sides.p1.hand = ['double_cast', 'snowball_trio'];
+  assert.equal(CARD_MAP.double_cast.cost, 4);
 
+  // 1. Cast double_cast (4 mana) -> activates BOGO
   assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
   assert.equal(state.doubleCastActive, true);
+  assert.equal(state.sides.p1.mana, 8);
 
-  // Playing non-doublable swap_factions preserves doubleCastActive!
-  state.sides.p1.mana = 10;
-  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
-  assert.equal(state.doubleCastActive, true, 'Non-doublable swap_factions must not waste doubleCastActive');
-
-  // Playing Snowball Trio consumes doubleCastActive and spawns 6 snowballs!
-  state.sides.p1.mana = 10;
-  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 100, dirY: 0 } }).ok, true);
+  // 2. Cast high-cost Snowball Trio (8 mana) -> spends remaining mana & grants 0-cost bonus Snowball Trio!
+  const discardBefore = state.sides.p1.discard.length;
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 100, dirY: 0 } }).ok,
+    true
+  );
   assert.equal(state.doubleCastActive, false);
-  assert.equal(state.snowballs.length, 6, 'Doubled Snowball Trio must spawn 6 snowballs');
+  assert.equal(state.sides.p1.mana, 0);
+  assert.deepEqual(state.sides.p1.freeBonusCards, ['snowball_trio']);
+  assert.equal(state.snowballs.length, 3);
   runSimulationToRest(state);
 
-  // Doubled Star Laser reflects 6 times (7 segments)!
+  // 3. Cast the 0-cost bonus Snowball Trio even at 0 mana (with new target direction) & verify zero discard pollution!
+  const discardAfterFirst = state.sides.p1.discard.length;
+  assert.equal(discardAfterFirst, discardBefore + 1);
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 0, dirY: 100 } }).ok,
+    true
+  );
+  assert.equal(state.sides.p1.freeBonusCards.length, 0);
+  assert.equal(state.sides.p1.discard.length, discardAfterFirst, 'Bonus copy must vanish without polluting discard pile');
+  runSimulationToRest(state);
+
+  // 4. Copying double_cast itself works & bonus double_cast cannot self-loop infinitely
   state.sides.p1.mana = 10;
-  state.sides.p1.hand = ['double_cast', 'star_laser'];
-  applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 });
-  const laserRes = applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { dirX: 120, dirY: 45 } });
-  const vfxEv = laserRes.events.find(e => e.type === 'vfx_star_laser');
-  assert.ok(vfxEv && vfxEv.segments.length === 7, 'Doubled Star Laser must produce 7 segments (6 cushion bounces)');
-  if (state.phase === 'simulating') runSimulationToRest(state);
+  state.sides.p1.hand = ['double_cast', 'double_cast', 'pinball_bumpers'];
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.doubleCastActive, true);
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.equal(state.doubleCastActive, true, '2nd real double_cast re-arms doubleCastActive');
+  assert.deepEqual(state.sides.p1.freeBonusCards, ['double_cast'], '1st double_cast copies 2nd real double_cast');
+
+  // Playing bonus double_cast while already armed is blocked to prevent accidental waste / infinite loop
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: state.sides.p1.hand.length }).ok,
+    false
+  );
+
+  // 5. Copying a secret hides bonus copy from opponent view & expires at end of turn
+  state.sides.p1.mana = 10;
+  state.sides.p1.hand = ['secret_weld'];
+  assert.equal(applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0 }).ok, true);
+  assert.ok(state.sides.p1.freeBonusCards.includes('secret_weld'));
+  const oppView = redactStateForViewer(state, 'p2');
+  assert.equal(oppView.sides.p1.freeBonusCards, null, 'Opponent must never see private bonus card IDs');
+  assert.equal(oppView.sides.p1.freeBonusCount, 2);
+
+  state.shotsTakenThisTurn = 1;
+  state.shotsRemaining = 0;
+  applyCommand(state, { type: 'end_turn', side: 'p1' });
+  assert.equal(state.sides.p1.freeBonusCards.length, 0, 'Unspent bonus copies must expire at end of turn');
+});
+
+test('27b. Upgraded Tornado (big vortex + finale centrifugal fling) & Pinball Bumpers cap = 6', () => {
+  const { state } = createGame({ mode: 'pvp', seed: 1199 });
+  readyAiming(state);
+  state.sides.p1.mana = 10;
+  clearTableExcept(state, [0, 1, 2, 3, 8]);
+
+  // Place 3 balls right around the tornado path
+  const b1 = state.balls.find(b => b.id === 1);
+  const b2 = state.balls.find(b => b.id === 2);
+  const b3 = state.balls.find(b => b.id === 3);
+  b1.x = 520; b1.y = 260;
+  b2.x = 560; b2.y = 300;
+  b3.x = 600; b3.y = 280;
+
+  assert.equal(CONST.TORNADO_R, 108);
+  assert.equal(CONST.MAX_BUMPERS, 6);
+
+  state.sides.p1.hand = ['tornado_sweep'];
+  assert.equal(
+    applyCommand(state, { type: 'play_card', side: 'p1', handIndex: 0, payload: { x: 480, y: 280, dirX: 100, dirY: 0 } }).ok,
+    true
+  );
+  assert.equal(state.tornado.r, 108);
+  const tnSim = runSimulationToRest(state);
+  const endEv = tnSim.events.find(e => e.type === 'tornado_end');
+  assert.ok(endEv, 'Tornado must emit tornado_end');
+  assert.equal(endEv.r, 108);
+
+  // Pinball Bumpers cap = 6: casting 3 cards (6 bumpers) keeps all 6 without eviction; 4th card evicts oldest 2
+  const { state: s2 } = createGame({ mode: 'pvp', seed: 1200 });
+  readyAiming(s2);
+  clearTableExcept(s2, [0, 8]);
+  s2.balls[0].x = 220; s2.balls[0].y = 180;
+  s2.balls[1].x = 220; s2.balls[1].y = 380;
+  s2.sides.p1.mana = 10;
+  s2.sides.p1.hand = ['pinball_bumpers', 'pinball_bumpers', 'pinball_bumpers', 'pinball_bumpers'];
+  const pairs = [
+    [{ x: 340, y: 200 }, { x: 340, y: 340 }],
+    [{ x: 460, y: 200 }, { x: 460, y: 340 }],
+    [{ x: 660, y: 200 }, { x: 660, y: 340 }],
+    [{ x: 780, y: 200 }, { x: 780, y: 340 }],
+  ];
+  for (let i = 0; i < 3; i++) {
+    s2.sides.p1.mana = 10;
+    assert.equal(applyCommand(s2, { type: 'play_card', side: 'p1', handIndex: 0, payload: { spots: pairs[i] } }).ok, true);
+  }
+  assert.equal(s2.bumpers.length, 6, 'All 6 bumpers from 3 cards must coexist');
+  s2.sides.p1.mana = 10;
+  assert.equal(applyCommand(s2, { type: 'play_card', side: 'p1', handIndex: 0, payload: { spots: pairs[3] } }).ok, true);
+  assert.equal(s2.bumpers.length, 6, 'Bumper count must cap cleanly at 6');
 });
 
 test('28. M5 Fate Tether (命运锁链): elastic pull, pocket snap yank & Table Sweep cleanup', () => {

@@ -705,10 +705,7 @@ export function createTableRenderer(canvas) {
         const dx = mouseX - cue.x;
         const dy = mouseY - cue.y;
         const baseAng = Math.atan2(dy, dx);
-        const dbl = !!state.doubleCastActive;
-        const offsets = cid === 'snowball_trio'
-          ? (dbl ? [-0.58, -0.35, -0.12, 0.12, 0.35, 0.58] : [-0.44, 0, 0.44])
-          : (dbl ? [-0.24, 0.24] : [0]);
+        const offsets = cid === 'snowball_trio' ? [-0.44, 0, 0.44] : [0];
         ctx.save();
         for (const off of offsets) {
           const ux = Math.cos(baseAng + off);
@@ -722,7 +719,7 @@ export function createTableRenderer(canvas) {
         ctx.restore();
       }
     } else if (cid === 'paint_bomb') {
-      const bombR = CONST.PAINT_BOMB_R * (state.doubleCastActive ? 1.42 : 1);
+      const bombR = CONST.PAINT_BOMB_R;
       const { own, allCovered } = getPaintBombTargets(state, state.turn, mouseX, mouseY, bombR);
       ctx.save();
       ctx.beginPath(); ctx.arc(mouseX, mouseY, bombR, 0, Math.PI * 2);
@@ -751,8 +748,8 @@ export function createTableRenderer(canvas) {
         const dirX = Math.hypot(dx, dy) >= 2 ? dx : 100;
         const dirY = Math.hypot(dx, dy) >= 2 ? dy : 0;
         const res = getStarLaserTargets(state, state.turn, dirX, dirY, {
-          maxBounces: state.doubleCastActive ? 6 : CONST.LASER_MAX_BOUNCES,
-          maxHarvest: state.doubleCastActive ? 6 : 4,
+          maxBounces: CONST.LASER_MAX_BOUNCES,
+          maxHarvest: 4,
         });
         drawBouncingLaserSegments(res.segments, CONST.LASER_HALF_W, 'rgba(34, 211, 238, 0.16)', 'rgba(34, 211, 238, 0.9)');
         ctx.save();
@@ -976,7 +973,7 @@ export function createTableRenderer(canvas) {
       ctx.fillStyle = '#fef08a';
       ctx.font = '900 12px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`☄️ 陨石轰炸区（${state.doubleCastActive ? 6 : CONST.METEOR_COUNT}颗）`, mouseX, mouseY - 34);
+      ctx.fillText(`☄️ 陨石轰炸区（${CONST.METEOR_COUNT}颗）`, mouseX, mouseY - 34);
       ctx.restore();
     } else if (cid === 'table_quake') {
       const dx = mouseX - CONST.TABLE_CX;
@@ -1229,7 +1226,7 @@ export function createTableRenderer(canvas) {
         ctx.strokeStyle = `rgba(244, 114, 182, ${0.55 + Math.sin(animTime * 10) * 0.28})`;
         ctx.lineWidth = 4;
         ctx.strokeRect(bounds.left + 3, bounds.top + 3, bounds.width - 6, bounds.height - 6);
-        drawBadge(bounds.left + 72, bounds.top - 22, '🪞下张双倍', '#f472b6');
+        drawBadge(bounds.left + 96, bounds.top - 22, '🪞买一送一·下张送0费', '#f472b6');
         ctx.restore();
       }
 
@@ -1654,25 +1651,39 @@ export function createTableRenderer(canvas) {
         }
       }
 
-      // 9b. Roaming Tornado Vortex (龙卷风过境)
+      // 9b. Roaming Tornado Vortex (龙卷风过境 — upgraded giant vortex!)
       if (state.tornado && state.tornado.active) {
         const tn = state.tornado;
+        const suctionR = tn.r + 28;
         ctx.save();
         ctx.translate(tn.x, tn.y);
-        const outer = ctx.createRadialGradient(0, 0, 8, 0, 0, tn.r + 18);
-        outer.addColorStop(0, 'rgba(224, 242, 254, 0.72)');
-        outer.addColorStop(0.45, 'rgba(56, 189, 248, 0.34)');
+        const outer = ctx.createRadialGradient(0, 0, 10, 0, 0, suctionR);
+        outer.addColorStop(0, 'rgba(240, 249, 255, 0.85)');
+        outer.addColorStop(0.38, 'rgba(56, 189, 248, 0.44)');
+        outer.addColorStop(0.76, 'rgba(14, 165, 233, 0.18)');
         outer.addColorStop(1, 'rgba(14, 165, 233, 0)');
-        ctx.beginPath(); ctx.arc(0, 0, tn.r + 18, 0, Math.PI * 2);
+        ctx.beginPath(); ctx.arc(0, 0, suctionR, 0, Math.PI * 2);
         ctx.fillStyle = outer; ctx.fill();
 
-        for (let ring = 1; ring <= 3; ring++) {
+        // Outer suction ring pulse
+        ctx.save();
+        ctx.rotate((tn.spinPhase || animTime * 14) * 0.45);
+        ctx.beginPath();
+        ctx.arc(0, 0, tn.r + 14, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([12, 8]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        for (let ring = 1; ring <= 4; ring++) {
           ctx.save();
-          ctx.rotate((tn.spinPhase || animTime * 12) * (ring % 2 === 0 ? 1.2 : -1.4) + ring);
+          ctx.rotate((tn.spinPhase || animTime * 14) * (ring % 2 === 0 ? 1.25 : -1.55) + ring * 1.1);
           ctx.beginPath();
-          ctx.arc(0, 0, tn.r * (0.28 * ring), 0, Math.PI * 1.45);
-          ctx.strokeStyle = ring === 1 ? '#ffffff' : 'rgba(186, 230, 253, 0.82)';
-          ctx.lineWidth = 4 - ring * 0.7;
+          ctx.arc(0, 0, tn.r * (0.24 * ring), 0, Math.PI * 1.55);
+          ctx.strokeStyle = ring === 1 ? '#ffffff' : ring === 2 ? '#e0f2fe' : 'rgba(125, 211, 252, 0.85)';
+          ctx.lineWidth = Math.max(2, 5.2 - ring * 0.85);
           ctx.lineCap = 'round';
           ctx.stroke();
           ctx.restore();

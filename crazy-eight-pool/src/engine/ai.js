@@ -209,54 +209,62 @@ function pickCardCommand(state, side, isPostShot) {
   const oppCloseToWin = !open && oppBalls.length <= 2;
 
   const options = [];
-  for (let i = 0; i < ai.hand.length; i++) {
-    const cid = ai.hand[i];
-    if (getCardPlayBlockReason(state, side, cid)) continue;
+  const bonusList = Array.isArray(ai.freeBonusCards) ? ai.freeBonusCards : [];
+  const totalSlots = ai.hand.length + bonusList.length;
+  for (let i = 0; i < totalSlots; i++) {
+    const isBonus = i >= ai.hand.length;
+    const cid = isBonus ? bonusList[i - ai.hand.length] : ai.hand[i];
+    if (getCardPlayBlockReason(state, side, cid, { isBonus })) continue;
+    const bonusBoost = isBonus ? 14 : 0;
+    const pushOpt = (prio, payload) => options.push({ idx: i, prio: prio + bonusBoost, payload });
 
     if (cid === 'swap_factions' && !blindActive && aiBalls.length - oppBalls.length >= 2) {
-      options.push({ idx: i, prio: 98, payload: {} });
+      pushOpt(98, {});
     } else if (cid === 'star_laser') {
       const band = findBestStarLaser(state, side);
       if (band && band.count >= (aiBalls.length <= 2 ? 1 : 2)) {
-        options.push({ idx: i, prio: 96, payload: { dirX: band.dirX, dirY: band.dirY } });
+        pushOpt(96, { dirX: band.dirX, dirY: band.dirY });
       }
     } else if (cid === 'airdrop_balls') {
-      options.push({ idx: i, prio: oppCloseToWin ? 97 : 78, payload: {} });
+      pushOpt(oppCloseToWin ? 97 : 78, {});
     } else if (cid === 'timid_eight' && !state.timidEight && (open || aiBalls.length > 0)) {
-      options.push({ idx: i, prio: oppCloseToWin ? 95 : 64, payload: {} });
+      pushOpt(oppCloseToWin ? 95 : 64, {});
     } else if (cid === 'bloat_enemy') {
-      options.push({ idx: i, prio: oppCloseToWin ? 96 : 85, payload: {} });
+      pushOpt(oppCloseToWin ? 96 : 85, {});
     } else if (cid === 'egg_enemy') {
-      options.push({ idx: i, prio: oppCloseToWin ? 97 : 87, payload: {} });
+      pushOpt(oppCloseToWin ? 97 : 87, {});
     } else if (cid === 'double_cast') {
+      const myCost = isBonus ? 0 : Math.max(0, CARD_MAP.double_cast.cost - (ai.turnCardDiscount || 0));
       const hasPartner = ai.hand.some((other, oi) => {
-        if (oi === i || other === 'double_cast' || other === 'chaos_lottery' || other === 'swap_factions' || other === 'wash_hands') return false;
+        if (oi === i) return false;
         const oDef = CARD_MAP[other];
-        return oDef && oDef.cost <= ai.mana - 2 && !getCardPlayBlockReason(state, side, other);
+        if (!oDef) return false;
+        const oCost = Math.max(0, oDef.cost - (ai.turnCardDiscount || 0));
+        return oCost <= ai.mana - myCost && oDef.cost >= 3 && !getCardPlayBlockReason(state, side, other);
       });
-      if (hasPartner) options.push({ idx: i, prio: 94, payload: {} });
+      if (hasPartner) pushOpt(94, {});
     } else if (cid === 'fate_tether' && (!state.tethers || state.tethers.length < CONST.MAX_TETHERS)) {
       const autoP = pickAutoPayloadForCard(state, side, 'fate_tether');
-      if (autoP) options.push({ idx: i, prio: 84, payload: autoP });
+      if (autoP) pushOpt(84, autoP);
     } else if (cid === 'powder_keg' && (!state.powderKegs || state.powderKegs.length < CONST.MAX_POWDER_KEGS)) {
       const autoP = pickAutoPayloadForCard(state, side, 'powder_keg');
-      if (autoP) options.push({ idx: i, prio: 86, payload: autoP });
+      if (autoP) pushOpt(86, autoP);
     } else if (cid === 'cue_gatling' && !isPostShot && state.shotsRemaining > 0 && (bestShot || aiBalls.length >= 2)) {
-      options.push({ idx: i, prio: 91, payload: {} });
+      pushOpt(91, {});
     } else if (cid === 'meteor_shower') {
       const autoP = pickAutoPayloadForCard(state, side, 'meteor_shower');
-      if (autoP) options.push({ idx: i, prio: 95, payload: autoP });
+      if (autoP) pushOpt(95, autoP);
     } else if (cid === 'wash_hands' && !blindActive && aiBalls.length >= 3 && oppBalls.length >= 3 && (!bestShot || bestShot.score < 55)) {
-      options.push({ idx: i, prio: 91, payload: {} });
+      pushOpt(91, {});
     } else if (cid === 'paint_bomb') {
       const bomb = findBestPaintBomb(state, side);
       if (bomb && (bomb.count >= 2 || (aiBalls.length <= 2 && bomb.count >= 1))) {
-        options.push({ idx: i, prio: 88, payload: { x: bomb.x, y: bomb.y } });
+        pushOpt(88, { x: bomb.x, y: bomb.y });
       }
     } else if (cid === 'blind_box' && !state.blindBox && (oppCloseToWin || (!open && oppBalls.length < aiBalls.length))) {
-      options.push({ idx: i, prio: 86, payload: {} });
+      pushOpt(86, {});
     } else if (cid === 'call_pocket' && !isPostShot && bestShot && bestShot.score >= 70 && bestShot.tBall.type === 'object') {
-      options.push({ idx: i, prio: 85, payload: { pocketUid: bestShot.pocket.uid } });
+      pushOpt(85, { pocketUid: bestShot.pocket.uid });
     } else if (cid === 'gold_ball' && !isPostShot && state.shotsRemaining > 0) {
       // Summon Golden Ball in legal anti-pocket-camp zone (away from pockets & cue ball)
       const targetX = cue.x < CONST.TABLE_CX ? CONST.TABLE_CX + 135 : CONST.TABLE_CX - 135;
@@ -268,18 +276,18 @@ function pickCardCommand(state, side, isPostShot) {
         pocketPadding: 20,
         ballPadding: 6,
       });
-      if (spot) options.push({ idx: i, prio: 82, payload: spot });
+      if (spot) pushOpt(82, spot);
     } else if (cid === 'black_hole_party' && !isPostShot && state.shotsRemaining > 0 && bestShot) {
       const cueNearP = getAllPockets(state).some(p => Math.hypot(cue.x - p.x, cue.y - p.y) < 78);
-      if (!cueNearP) options.push({ idx: i, prio: 82, payload: {} });
+      if (!cueNearP) pushOpt(82, {});
     } else if (cid === 'cue_bowling' && !isPostShot && state.shotsRemaining > 0 && (bestShot || state.totalShots <= 1)) {
-      options.push({ idx: i, prio: 77, payload: {} });
+      pushOpt(77, {});
     } else if (cid === 'cue_shovel' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 2) {
-      options.push({ idx: i, prio: 81, payload: {} });
+      pushOpt(81, {});
     } else if (cid === 'snowball' && aiBalls.length >= 2) {
       const targets = blindActive ? state.balls.filter(b => !b.pocketed && b.type !== 'cue') : aiBalls;
       const pick = state.rng.pick(targets);
-      if (pick) options.push({ idx: i, prio: 75, payload: { dirX: pick.x - cue.x, dirY: pick.y - cue.y } });
+      if (pick) pushOpt(75, { dirX: pick.x - cue.x, dirY: pick.y - cue.y });
     } else if (cid === 'overpass' && state.overpasses.length < CONST.MAX_OVERPASSES && aiBalls.length > 0 && !blindActive) {
       const targetB = aiBalls[0];
       const pks = getAllPockets(state);
@@ -293,23 +301,23 @@ function pickCardCommand(state, side, isPostShot) {
         CONST.OVERPASS_ENTRY_R,
         { strict: true, pocketPadding: 14, ballPadding: 6 }
       );
-      if (spot) options.push({ idx: i, prio: 72, payload: { entryX: spot.x, entryY: spot.y, exitUid: nearP.uid } });
+      if (spot) pushOpt(72, { entryX: spot.x, entryY: spot.y, exitUid: nearP.uid });
     } else if (cid === 'mole_holes' && state.moleHoles.length < 3) {
-      options.push({ idx: i, prio: 73, payload: {} });
+      pushOpt(73, {});
     } else if (cid === 'shrink_table' && !state.shrink) {
-      options.push({ idx: i, prio: state.snookerTable ? 78 : 68, payload: {} });
+      pushOpt(state.snookerTable ? 78 : 68, {});
     } else if (cid === 'snooker_table' && !state.snookerTable) {
-      options.push({ idx: i, prio: oppCloseToWin || state.shrink ? 88 : 78, payload: {} });
+      pushOpt(oppCloseToWin || state.shrink ? 88 : 78, {});
     } else if (cid === 'snowball_trio' && (aiBalls.length >= 2 || blindActive)) {
       const targets = blindActive ? state.balls.filter(b => !b.pocketed && b.type !== 'cue') : aiBalls;
       const pick = state.rng.pick(targets);
-      if (pick) options.push({ idx: i, prio: 91, payload: { dirX: pick.x - cue.x, dirY: pick.y - cue.y } });
+      if (pick) pushOpt(91, { dirX: pick.x - cue.x, dirY: pick.y - cue.y });
     } else if (cid === 'tornado_sweep') {
       const autoP = pickAutoPayloadForCard(state, side, 'tornado_sweep');
-      if (autoP) options.push({ idx: i, prio: !bestShot ? 90 : 83, payload: autoP });
+      if (autoP) pushOpt(!bestShot ? 90 : 83, autoP);
     } else if (cid === 'ball_cannon') {
       const autoP = pickAutoPayloadForCard(state, side, 'ball_cannon');
-      if (autoP) options.push({ idx: i, prio: !bestShot ? 81 : 73, payload: autoP });
+      if (autoP) pushOpt(!bestShot ? 81 : 73, autoP);
     } else if (cid === 'freeze_balls') {
       const oppUnfrozen = oppBalls.filter(b => !isFrozenBall(state, b));
       if (oppUnfrozen.length >= 2) {
@@ -321,11 +329,7 @@ function pickCardCommand(state, side, isPostShot) {
           }))
           .sort((a, b) => a.nearD - b.nearD);
         const maxF = Math.min(CONST.FREEZE_MAX_TARGETS, oppUnfrozen.length - 1);
-        options.push({
-          idx: i,
-          prio: oppCloseToWin ? 93 : 82,
-          payload: { ballIds: scored.slice(0, maxF).map(x => x.b.id) },
-        });
+        pushOpt(oppCloseToWin ? 93 : 82, { ballIds: scored.slice(0, maxF).map(x => x.b.id) });
       }
     } else if (cid === 'copy_homework') {
       const oppLast = state.sides[opp]?.prevTurnLastCard;
@@ -333,22 +337,22 @@ function pickCardCommand(state, side, isPostShot) {
         const autoP = pickAutoPayloadForCard(state, side, oppLast);
         if (autoP !== null) {
           const basePrio = CARD_MAP[oppLast].cost >= 5 ? 92 : 79;
-          options.push({ idx: i, prio: basePrio, payload: autoP });
+          pushOpt(basePrio, autoP);
         }
       }
     } else if (cid === 'portal_pockets' && state.portals.length === 0) {
       const std = getStandardPockets(state);
       const a = std[state.rng.nextInt(0, 2)];
       const b = std[state.rng.nextInt(3, 5)];
-      options.push({ idx: i, prio: 67, payload: { uidA: a.uid, uidB: b.uid } });
+      pushOpt(67, { uidA: a.uid, uidB: b.uid });
     } else if (cid === 'loan_shark' && !isPostShot && state.shotsRemaining > 0 && bestShot && bestShot.score >= 58 && ai.hand.length <= 7) {
-      options.push({ idx: i, prio: 83, payload: {} });
+      pushOpt(83, {});
     } else if (cid === 'roulette_coin' && ai.hand.length <= 7 && ai.mana <= 6) {
-      options.push({ idx: i, prio: 74, payload: {} });
+      pushOpt(74, {});
     } else if (cid === 'chaos_lottery') {
-      options.push({ idx: i, prio: isPostShot ? 97 : 86, payload: {} });
+      pushOpt(isPostShot ? 97 : 86, {});
     } else if (cid === 'pickpocket') {
-      options.push({ idx: i, prio: 87, payload: {} });
+      pushOpt(87, {});
     } else if (cid === 'table_sweep') {
       const clutter =
         state.moleHoles.length +
@@ -368,21 +372,21 @@ function pickCardCommand(state, side, isPostShot) {
       const hurtByFrozen = !!(state.frozenBalls && state.frozenBalls.some(f => f.targetSide === side));
       const hurtByTimid = !!(state.timidEight && !open && aiBalls.length <= 1);
       if (hurtByBloat || hurtByEgg || hurtByFrozen || hurtByTimid || clutter >= 2) {
-        options.push({ idx: i, prio: hurtByBloat || hurtByEgg || hurtByFrozen || hurtByTimid ? 92 : 80, payload: {} });
+        pushOpt(hurtByBloat || hurtByEgg || hurtByFrozen || hurtByTimid ? 92 : 80, {});
       }
     } else if (cid === 'cue_twin' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 2) {
-      options.push({ idx: i, prio: 88, payload: {} });
+      pushOpt(88, {});
     } else if (cid === 'cue_magnet' && !isPostShot && state.shotsRemaining > 0 && aiBalls.length >= 1) {
-      options.push({ idx: i, prio: 84, payload: {} });
+      pushOpt(84, {});
     } else if (cid === 'cue_brake' && !isPostShot && state.shotsRemaining > 0 && bestShot) {
-      options.push({ idx: i, prio: 79, payload: {} });
+      pushOpt(79, {});
     } else if (cid === 'ice_table' && !isPostShot && state.shotsRemaining > 0 && ai.hand.length <= 7) {
-      options.push({ idx: i, prio: 77, payload: {} });
+      pushOpt(77, {});
     } else if (cid === 'super_bounce' && !isPostShot && state.shotsRemaining > 0 && (!bestShot || aiBalls.length >= 3)) {
-      options.push({ idx: i, prio: 75, payload: {} });
+      pushOpt(75, {});
     } else if (cid === 'pinball_bumpers' && (!state.bumpers || state.bumpers.length < CONST.MAX_BUMPERS)) {
       const autoP = pickAutoPayloadForCard(state, side, 'pinball_bumpers');
-      if (autoP) options.push({ idx: i, prio: 80, payload: autoP });
+      if (autoP) pushOpt(80, autoP);
     } else if (cid === 'wind_gust' && ai.hand.length <= 7) {
       const pool = blindActive
         ? state.balls.filter(b => !b.pocketed && b.type !== 'cue')
@@ -407,7 +411,7 @@ function pickCardCommand(state, side, isPostShot) {
           const bounds = getPlayBounds(state);
           const gx = Math.max(bounds.left + 20, Math.min(bounds.right - 20, bestTarget.x - (dx / l) * 26));
           const gy = Math.max(bounds.top + 20, Math.min(bounds.bottom - 20, bestTarget.y - (dy / l) * 26));
-          options.push({ idx: i, prio: bestDist < 120 ? 84 : 76, payload: { x: gx, y: gy } });
+          pushOpt(bestDist < 120 ? 84 : 76, { x: gx, y: gy });
         }
       }
     } else if (cid === 'table_quake') {
@@ -430,7 +434,7 @@ function pickCardCommand(state, side, isPostShot) {
         }
       }
       if (Math.hypot(dirX, dirY) < 2) { dirX = 100; dirY = 0; }
-      options.push({ idx: i, prio: !bestShot ? 90 : 82, payload: { dirX, dirY } });
+      pushOpt(!bestShot ? 90 : 82, { dirX, dirY });
     } else if (cid === 'gravity_well') {
       const active = state.balls.filter(b => !b.pocketed && b.type !== 'cue');
       let bestSpot = null;
@@ -440,11 +444,11 @@ function pickCardCommand(state, side, isPostShot) {
         if (cnt > bestCnt) { bestCnt = cnt; bestSpot = { x: anchor.x, y: anchor.y }; }
       }
       if (bestSpot && bestCnt >= 2) {
-        options.push({ idx: i, prio: !bestShot ? 89 : 81, payload: bestSpot });
+        pushOpt(!bestShot ? 89 : 81, bestSpot);
       }
     } else if (CARD_MAP[cid].category === 'secret') {
       const base = cid === 'secret_counter' || cid === 'secret_weld' || cid === 'secret_matryoshka' ? 86 : 77;
-      options.push({ idx: i, prio: base + state.rng.next() * 8, payload: {} });
+      pushOpt(base + state.rng.next() * 8, {});
     }
   }
 

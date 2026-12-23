@@ -101,6 +101,7 @@ function createSideState(rng) {
     deck,
     discard: [],
     hand,
+    freeBonusCards: [],
     traps: [],
   };
 }
@@ -234,7 +235,6 @@ export function createGame(options = {}) {
 
     // Turn-scoped effects
     activeCueCard: null,
-    activeCueDoubled: false,
     doubleCastActive: false,
     blackHolePartyTurn: false,
     iceTableTurnsLeft: 0,
@@ -339,8 +339,9 @@ export function startTurn(state, events, side, grantFreeBall, isFirstTurn = fals
   state.kitchenOnlyPlacement = !!isFirstTurn;
   state.placedCueThisTurn = false;
   state.activeCueCard = null;
-  state.activeCueDoubled = false;
   state.doubleCastActive = false;
+  state.sides.p1.freeBonusCards = [];
+  state.sides.p2.freeBonusCards = [];
   state.blackHolePartyTurn = false;
   state.superBounceTurn = false;
   state.loanSharkDebts = [];
@@ -540,7 +541,6 @@ function getCardSpecificBlockReason(state, side, cardId) {
     if (state.shotsRemaining <= 0) return '需有剩余出杆权';
     if (state.callPocketBet && !state.callPocketBet.resolved) return '本杆已押注球袋';
   }
-  if (cardId === 'double_cast' && state.doubleCastActive) return '本回合已激活双倍';
   if (cardId === 'egg_enemy') {
     if (state.blindBox && state.blindBox.turnsLeft > 0) return '盲盒期间不可用';
     if (getRemainingOwnCount(state, opp) === 0) return '敌方无剩余彩球';
@@ -557,7 +557,8 @@ function getCardSpecificBlockReason(state, side, cardId) {
   return null;
 }
 
-export function getCardPlayBlockReason(state, side, cardId) {
+export function getCardPlayBlockReason(state, side, cardId, opts = {}) {
+  const { isBonus = false } = opts;
   const def = CARD_MAP[cardId];
   if (!def) return '未知卡牌';
   const s = state.sides[side];
@@ -568,8 +569,12 @@ export function getCardPlayBlockReason(state, side, cardId) {
 
   if (def.requiresFaction && isOpenTable(state)) return '定花色后可用';
 
-  const effCost = getEffectiveCardCost(state, side, def);
+  const effCost = getEffectiveCardCost(state, side, def, isBonus);
   if (s.mana < effCost) return `需 ${effCost} 费`;
+
+  if (isBonus && cardId === 'double_cast' && state.doubleCastActive) {
+    return '当前已激活买一送一';
+  }
 
   if (cardId === 'copy_homework') {
     const oppLast = state.sides[opp]?.prevTurnLastCard;
@@ -733,28 +738,13 @@ function isCardEligibleForLottery(state, side, cardId) {
   return !getCardSpecificBlockReason(state, side, cardId);
 }
 
-const NON_DOUBLABLE_CARDS = new Set(['double_cast', 'chaos_lottery', 'swap_factions', 'wash_hands', 'copy_homework']);
-
 function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
-  const { fromLottery = false } = opts;
+  const { fromLottery = false, isBonus = false } = opts;
   const s = state.sides[side];
   const opp = getOpponent(side);
   const oppSide = state.sides[opp];
   const who = sideLabel(state, side);
-  const paidCost = fromLottery ? 0 : getEffectiveCardCost(state, side, CARD_MAP[cardId]);
-
-  let doubled = false;
-  if (state.doubleCastActive && !NON_DOUBLABLE_CARDS.has(cardId)) {
-    doubled = true;
-    state.doubleCastActive = false;
-    emit(events, {
-      type: 'banner',
-      text: `🪞【买一送一】触发！双倍狂暴释放【${CARD_MAP[cardId].name}】！`,
-      color: '#f472b6',
-      sfx: 'coin',
-    });
-    addLog(state, events, side, `🪞 ${who}的【买一送一】生效，双倍释放【${CARD_MAP[cardId].name}】！`);
-  }
+  const paidCost = (fromLottery || isBonus) ? 0 : getEffectiveCardCost(state, side, CARD_MAP[cardId]);
 
   switch (cardId) {
     case 'secret_counter':
@@ -764,11 +754,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'secret_matryoshka':
     case 'secret_interrupt': {
       s.traps.push({ id: cardId, owner: side });
-      if (doubled) {
-        s.mana += 1;
-        drawCard(state, events, side, '【买一送一·暗谋】');
-      }
-      addLog(state, events, side, `🕵️ ${who}消耗 ${paidCost} 费挂上一道【暗谋】${doubled ? '（买一送一：返 1 费并抽 1 牌！）' : '。'}`);
+      addLog(state, events, side, `🕵️ ${who}消耗 ${paidCost} 费挂上一道【暗谋】。`);
       break;
     }
 
@@ -777,7 +763,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         const old = state.overpasses.shift();
         emit(events, { type: 'terrain_expired', kind: 'overpass', x: old.entryX, y: old.entryY });
       }
-      const uses = CONST.OVERPASS_MAX_USES * (doubled ? 2 : 1);
+      const uses = CONST.OVERPASS_MAX_USES;
       state.overpasses.push({
         id: state.nextEffectId++,
         entryX: payload.entryX,
@@ -803,7 +789,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'mole_holes': {
       const b = getPlayBounds(state);
       const spawnedHoles = [];
-      const holeBatch = doubled ? 5 : 3;
+      const holeBatch = 3;
       for (let k = 0; k < holeBatch; k++) {
         let chosen = null;
         for (let attempt = 0; attempt < 90; attempt++) {
@@ -845,11 +831,10 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'snowball': {
       const cue = getCueBall(state);
       const baseAng = Math.atan2(payload.dirY, payload.dirX);
-      const offsets = doubled ? [-0.24, 0.24] : [0];
-      state.snowballs = offsets.map((off) => {
-        const ux = Math.cos(baseAng + off);
-        const uy = Math.sin(baseAng + off);
-        return {
+      const ux = Math.cos(baseAng);
+      const uy = Math.sin(baseAng);
+      state.snowballs = [
+        {
           id: state.nextEffectId++,
           active: true,
           x: cue.x + ux * (cue.r + 14),
@@ -860,9 +845,9 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
           life: 3.1,
           maxLife: 3.1,
           rot: 0,
-        };
-      });
-      addLog(state, events, side, `${who}放出${doubled ? '双发' : ''}【暴走雪球】（不耗出杆权），大雪球暴力散堆！`);
+        },
+      ];
+      addLog(state, events, side, `${who}放出【暴走雪球】（不耗出杆权），大雪球暴力散堆！`);
       startSpecialSim(state, events, 'snowball', fromLottery);
       break;
     }
@@ -871,7 +856,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
       const cue = getCueBall(state);
       const baseAng = Math.atan2(payload.dirY, payload.dirX);
       const b = getPlayBounds(state);
-      const offsets = doubled ? [-0.58, -0.35, -0.12, 0.12, 0.35, 0.58] : [-0.44, 0, 0.44];
+      const offsets = [-0.44, 0, 0.44];
       state.snowballs = [];
       for (const offset of offsets) {
         const ang = baseAng + offset;
@@ -892,7 +877,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
           rot: 0,
         });
       }
-      emit(events, { type: 'vfx_shake', shake: doubled ? 16 : 12, sfx: 'snowball' });
+      emit(events, { type: 'vfx_shake', shake: 12, sfx: 'snowball' });
       addLog(state, events, side, `☃️ ${who}发动【雪崩三连】！${offsets.length} 颗巨型暴走雪球扇形齐发暴力清场！`);
       startSpecialSim(state, events, 'snowball_trio', fromLottery);
       break;
@@ -906,7 +891,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         emit(events, { type: 'vfx_shake', shake: 10, sfx: 'portal' });
         addLog(state, events, side, `📐 ${who}打出【缩地成寸】，与【丁俊晖的主场】互相抵消，球桌恢复标准尺寸！`);
       } else {
-        const rounds = CONST.TERRAIN_ROUNDS * (doubled ? 2 : 1);
+        const rounds = CONST.TERRAIN_ROUNDS;
         state.shrink = { owner: side, roundsLeft: rounds };
         resolveBallOverlaps(state, true);
         emit(events, { type: 'vfx_shake', shake: 10, sfx: 'portal' });
@@ -922,7 +907,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         addLog(state, events, side, `🏟️ ${who}打出【丁俊晖的主场】，与【缩地成寸】互相抵消，球桌恢复标准尺寸！`);
       } else {
         const alreadyActive = isSnookerActive(state);
-        const rounds = CONST.SNOOKER_ROUNDS * (doubled ? 2 : 1);
+        const rounds = CONST.SNOOKER_ROUNDS;
         state.snookerTable = { owner: side, roundsLeft: rounds };
         if (!alreadyActive) {
           syncBallRadii(state);
@@ -936,10 +921,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'black_hole_party': {
       state.blackHolePartyTurn = true;
-      if (doubled) {
-        s.mana += 1;
-        drawCard(state, events, side, '【买一送一·黑洞】');
-      }
       emit(events, { type: 'vfx_black_hole' });
       addLog(state, events, side, `${who}发动【黑洞狂欢】：本回合全场球袋与地洞半径翻倍并产生强力吸力！`);
       break;
@@ -947,7 +928,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'portal_pockets': {
       if (state.portals.length >= 2) state.portals.shift();
-      const rounds = CONST.TERRAIN_ROUNDS * (doubled ? 2 : 1);
+      const rounds = CONST.TERRAIN_ROUNDS;
       state.portals.push({
         id: state.nextEffectId++,
         uidA: payload.uidA,
@@ -964,14 +945,14 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'airdrop_balls': {
       const oppFac = oppSide.faction;
-      const count = spawnExtraColoredBalls(state, events, oppFac, doubled ? 10 : 5);
-      emit(events, { type: 'vfx_shake', shake: doubled ? 15 : 11, sfx: 'inflate' });
+      const count = spawnExtraColoredBalls(state, events, oppFac, 5);
+      emit(events, { type: 'vfx_shake', shake: 11, sfx: 'inflate' });
       addLog(state, events, side, `${who}发动【空投球雨】：桌心天降 ${count} 颗全新${factionLabel(oppFac)}★彩球！`);
       break;
     }
 
     case 'paint_bomb': {
-      const bombR = CONST.PAINT_BOMB_R * (doubled ? 1.42 : 1);
+      const bombR = CONST.PAINT_BOMB_R;
       const { own } = getPaintBombTargets(state, side, payload.x, payload.y, bombR);
       const oppFac = oppSide.faction;
       own.forEach((b) => {
@@ -1045,17 +1026,14 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'cue_shovel': {
       state.activeCueCard = 'cue_shovel';
-      state.activeCueDoubled = doubled;
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 54, color: '#fbbf24' });
-      addLog(state, events, side, `${who}装备【万宁大铁锹】：首撞拍碎扇内最多 ${doubled ? 5 : CONST.SHOVEL_MAX_SHATTER} 颗己球，其余群球暴力轰飞！`);
+      addLog(state, events, side, `${who}装备【万宁大铁锹】：首撞拍碎扇内最多 ${CONST.SHOVEL_MAX_SHATTER} 颗己球，其余群球暴力轰飞！`);
       break;
     }
 
     case 'cue_bowling': {
       state.activeCueCard = 'cue_bowling';
-      state.activeCueDoubled = doubled;
-      if (doubled) drawCard(state, events, side, '【买一送一·保龄球】');
       syncBallRadii(state);
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 68, color: '#a78bfa', sfx: 'inflate' });
@@ -1064,7 +1042,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     }
 
     case 'timid_eight': {
-      const rounds = CONST.TIMID_EIGHT_ROUNDS * (doubled ? 2 : 1);
+      const rounds = CONST.TIMID_EIGHT_ROUNDS;
       state.timidEight = { owner: side, roundsLeft: rounds };
       const e8 = getEightBall(state);
       if (e8 && !e8.pocketed) emit(events, { type: 'vfx_ring', x: e8.x, y: e8.y, maxR: 56, color: '#fde047' });
@@ -1073,16 +1051,16 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     }
 
     case 'bloat_enemy': {
-      state.bloatDebuff = { targetSide: opp, caster: side, expiresAfterTurnOf: opp, turnsLeft: doubled ? 2 : 1 };
+      state.bloatDebuff = { targetSide: opp, caster: side, expiresAfterTurnOf: opp, turnsLeft: 1 };
       syncBallRadii(state);
       emit(events, { type: 'vfx_shake', shake: 6, sfx: 'inflate' });
-      addLog(state, events, side, `${who}发动【良子大胃袋】：${sideLabel(state, opp)}彩球吃撑膨胀 1.4 倍卡住普通袋口${doubled ? '（持续 2 个敌回合！）' : '！'}`);
+      addLog(state, events, side, `${who}发动【良子大胃袋】：${sideLabel(state, opp)}彩球吃撑膨胀 1.4 倍卡住普通袋口！`);
       break;
     }
 
     case 'star_laser': {
-      const bounces = doubled ? 6 : CONST.LASER_MAX_BOUNCES;
-      const maxHarvest = doubled ? 6 : 4;
+      const bounces = CONST.LASER_MAX_BOUNCES;
+      const maxHarvest = 4;
       const { segments, harvestBalls, knockEnemyBalls } = getStarLaserTargets(
         state,
         side,
@@ -1134,36 +1112,31 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     }
 
     case 'loan_shark': {
-      const mGain = doubled ? 6 : 3;
-      s.mana += mGain;
+      s.mana += 3;
       drawCard(state, events, side, '【高利贷】');
-      if (doubled) drawCard(state, events, side, '【买一送一·高利贷】');
       state.loanSharkDebts.push({ cleared: false });
       emit(events, { type: 'sfx', name: 'coin' });
-      addLog(state, events, side, `💸 ${who}借下【高利贷】：+${mGain} 临时费 +${doubled ? 2 : 1} 牌；本回合需再进 ≥1 合法目标球还款！`);
+      addLog(state, events, side, `💸 ${who}借下【高利贷】：+3 临时费 +1 牌；本回合需再进 ≥1 合法目标球还款！`);
       break;
     }
 
     case 'roulette_coin': {
-      const flips = doubled ? 2 : 1;
-      for (let f = 0; f < flips; f++) {
-        const heads = state.rng.next() < 0.5;
-        if (heads) {
-          s.mana += 4;
-          drawCard(state, events, side, '【轮盘硬币】');
-          emit(events, { type: 'banner', text: '🪙 轮盘硬币：正面大赚！+4 临时费 +1 牌！', color: '#34d399', sfx: 'coin' });
-          addLog(state, events, side, `🪙 ${who}【轮盘硬币】正面！立刻 +4 临时费并抽 1 张牌！`);
+      const heads = state.rng.next() < 0.5;
+      if (heads) {
+        s.mana += 4;
+        drawCard(state, events, side, '【轮盘硬币】');
+        emit(events, { type: 'banner', text: '🪙 轮盘硬币：正面大赚！+4 临时费 +1 牌！', color: '#34d399', sfx: 'coin' });
+        addLog(state, events, side, `🪙 ${who}【轮盘硬币】正面！立刻 +4 临时费并抽 1 张牌！`);
+      } else {
+        let cnt = 0;
+        if (isOpenTable(state)) {
+          cnt += spawnExtraColoredBalls(state, events, 'solid', 1);
+          cnt += spawnExtraColoredBalls(state, events, 'stripe', 1);
         } else {
-          let cnt = 0;
-          if (isOpenTable(state)) {
-            cnt += spawnExtraColoredBalls(state, events, 'solid', 1);
-            cnt += spawnExtraColoredBalls(state, events, 'stripe', 1);
-          } else {
-            cnt = spawnExtraColoredBalls(state, events, s.faction, 2);
-          }
-          emit(events, { type: 'banner', text: `🪙 轮盘硬币：反面爆雷！桌心刷出 ${cnt} 颗★彩球！`, color: '#fb7185', sfx: 'inflate' });
-          addLog(state, events, side, `🪙 ${who}【轮盘硬币】反面：桌心立刻刷出 ${cnt} 颗★彩球！`);
+          cnt = spawnExtraColoredBalls(state, events, s.faction, 2);
         }
+        emit(events, { type: 'banner', text: `🪙 轮盘硬币：反面爆雷！桌心刷出 ${cnt} 颗★彩球！`, color: '#fb7185', sfx: 'inflate' });
+        addLog(state, events, side, `🪙 ${who}【轮盘硬币】反面：桌心立刻刷出 ${cnt} 颗★彩球！`);
       }
       break;
     }
@@ -1176,7 +1149,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         pocketName: p ? p.name : '指定球袋',
         resolved: false,
         won: false,
-        doubled,
       };
       if (p) emit(events, { type: 'vfx_ring', x: p.x, y: p.y, maxR: 64, color: '#fbbf24', sfx: 'coin' });
       addLog(state, events, side, `🎯 ${who}发动【叫袋梭哈】：押注下一杆进 ${p?.name}（中 +4费+2牌，失送对手 +2费+1牌）！`);
@@ -1197,10 +1169,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         y: payload.y,
       });
       state.balls.push(gb);
-      if (doubled) {
-        s.mana += 1;
-        drawCard(state, events, side, '【买一送一·财神】');
-      }
       emit(events, { type: 'vfx_ring', x: payload.x, y: payload.y, maxR: 62, color: '#fde047', sfx: 'coin' });
       addLog(state, events, side, `🌕 ${who}召唤【财神金球】：中立合法目标球，谁打进袋立刻 +3 费 +2 牌！`);
       break;
@@ -1209,31 +1177,27 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     // ==================== M3 NEW 12 CARDS ====================
     case 'cue_brake': {
       state.activeCueCard = 'cue_brake';
-      state.activeCueDoubled = doubled;
       drawCard(state, events, side, '【科目二急刹】');
-      if (doubled) drawCard(state, events, side, '【买一送一·急刹】');
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 52, color: '#f97316', sfx: 'card' });
-      addLog(state, events, side, `🛑 ${who}启动【科目二急刹】：抽 ${doubled ? 2 : 1} 牌，本杆白球首撞后原地刹死！`);
+      addLog(state, events, side, `🛑 ${who}启动【科目二急刹】：抽 1 牌，本杆白球首撞后原地刹死！`);
       break;
     }
 
     case 'ice_table': {
-      state.iceTableTurnsLeft = CONST.ICE_TABLE_TURNS + (doubled ? 2 : 0);
+      state.iceTableTurnsLeft = CONST.ICE_TABLE_TURNS;
       drawCard(state, events, side, '【冰雪大世界】');
-      if (doubled) drawCard(state, events, side, '【买一送一·冰雪】');
       emit(events, { type: 'vfx_ice' });
-      addLog(state, events, side, `❄️ ${who}开启【冰雪大世界】：抽 ${doubled ? 2 : 1} 牌，台呢结冰极滑（持续 ${state.iceTableTurnsLeft} 回合）！`);
+      addLog(state, events, side, `❄️ ${who}开启【冰雪大世界】：抽 1 牌，台呢结冰极滑（持续 ${state.iceTableTurnsLeft} 回合）！`);
       break;
     }
 
     case 'wind_gust': {
       drawCard(state, events, side, '【仙气吹一口】');
-      if (doubled) drawCard(state, events, side, '【买一送一·仙气】');
       const gx = payload.x;
       const gy = payload.y;
-      const gustR = CONST.WIND_GUST_R * (doubled ? 1.55 : 1);
-      const gustPow = CONST.WIND_GUST_POWER * (doubled ? 1.5 : 1);
+      const gustR = CONST.WIND_GUST_R;
+      const gustPow = CONST.WIND_GUST_POWER;
       let pushed = 0;
       for (const b of state.balls) {
         if (b.pocketed || b.overpassRide || isFrozenBall(state, b)) continue;
@@ -1260,7 +1224,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         }
       }
       emit(events, { type: 'vfx_wind_gust', x: gx, y: gy, r: gustR });
-      addLog(state, events, side, `💨 ${who}发动【仙气吹一口】：抽 ${doubled ? 2 : 1} 牌，气浪吹动 ${pushed} 颗球！`);
+      addLog(state, events, side, `💨 ${who}发动【仙气吹一口】：抽 1 牌，气浪吹动 ${pushed} 颗球！`);
       if (pushed > 0) {
         startSpecialSim(state, events, 'wind_gust', fromLottery);
       }
@@ -1268,9 +1232,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     }
 
     case 'pickpocket': {
-      const steals = doubled ? 2 : 1;
-      let stolenCount = 0;
-      for (let st = 0; st < steals && oppSide.hand.length > 0; st++) {
+      if (oppSide.hand.length > 0) {
         const rIdx = state.rng.nextInt(0, oppSide.hand.length - 1);
         const [stolenId] = oppSide.hand.splice(rIdx, 1);
         if (s.hand.length < CONST.HAND_LIMIT) {
@@ -1278,18 +1240,15 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         } else {
           s.discard.push(stolenId);
         }
-        stolenCount++;
-      }
-      if (stolenCount > 0) {
         emit(events, { type: 'vfx_pickpocket', side, sfx: 'coin' });
-        addLog(state, events, 'trap', `🦝 ${who}发动【空手套白狼】，从${sideLabel(state, opp)}手里顺走 ${stolenCount} 张随机手牌！`);
+        addLog(state, events, 'trap', `🦝 ${who}发动【空手套白狼】，从${sideLabel(state, opp)}手里顺走 1 张随机手牌！`);
       }
       break;
     }
 
     case 'pinball_bumpers': {
       const spots = Array.isArray(payload.spots) ? payload.spots : [];
-      const bUses = CONST.BUMPER_MAX_USES * (doubled ? 2 : 1);
+      const bUses = CONST.BUMPER_MAX_USES;
       let placed = 0;
       for (const sp of spots) {
         while (state.bumpers.length >= CONST.MAX_BUMPERS) {
@@ -1351,7 +1310,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
       }
       cleanupOrphanedLinks(state, events);
 
-      const drawCount = doubled ? Math.min(5, Math.max(2, cleared)) : Math.min(3, Math.max(1, cleared));
+      const drawCount = Math.min(3, Math.max(1, cleared));
       for (let i = 0; i < drawCount; i++) {
         drawCard(state, events, side, '【保安大扫除】');
       }
@@ -1362,10 +1321,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'super_bounce': {
       state.superBounceTurn = true;
-      if (doubled) {
-        s.mana += 1;
-        drawCard(state, events, side, '【买一送一·弹力球】');
-      }
       emit(events, { type: 'vfx_shake', shake: 8, sfx: 'inflate' });
       addLog(state, events, side, `🏀 ${who}开启【弹力球狂欢】：本杆全桌超弹乱撞！`);
       break;
@@ -1373,7 +1328,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'cue_magnet': {
       state.activeCueCard = 'cue_magnet';
-      state.activeCueDoubled = doubled;
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 60, color: '#ec4899', sfx: 'portal' });
       addLog(state, events, side, `🧲 ${who}激活【爱的魔力吸】：本杆首撞吸引周围己球冲向近袋！`);
@@ -1382,10 +1336,9 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'cue_twin': {
       state.activeCueCard = 'cue_twin';
-      state.activeCueDoubled = doubled;
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 62, color: '#22d3ee', sfx: 'portal' });
-      addLog(state, events, side, `👥 ${who}结印【影分身之术】：本杆首撞分裂出 ${doubled ? 4 : 2} 颗幻影白球冲撞群球！`);
+      addLog(state, events, side, `👥 ${who}结印【影分身之术】：本杆首撞分裂出 2 颗幻影白球冲撞群球！`);
       break;
     }
 
@@ -1393,7 +1346,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
       const len = Math.hypot(payload.dirX, payload.dirY) || 1;
       const ux = payload.dirX / len;
       const uy = payload.dirY / len;
-      const qDur = CONST.QUAKE_DURATION * (doubled ? 1.65 : 1);
+      const qDur = CONST.QUAKE_DURATION;
       state.tableQuake = {
         active: true,
         ux,
@@ -1408,7 +1361,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     }
 
     case 'gravity_well': {
-      const gwDur = CONST.GRAVITY_PULL_DURATION * (doubled ? 1.45 : 1);
+      const gwDur = CONST.GRAVITY_PULL_DURATION;
       state.gravityWell = {
         active: true,
         x: payload.x,
@@ -1430,20 +1383,20 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
       const len = Math.hypot(payload.dirX, payload.dirY) || 1;
       const ux = payload.dirX / len;
       const uy = payload.dirY / len;
-      const tDur = CONST.TORNADO_DURATION * (doubled ? 1.65 : 1);
+      const tDur = CONST.TORNADO_DURATION;
       state.tornado = {
         active: true,
         x: sx,
         y: sy,
         vx: ux * CONST.TORNADO_SPEED,
         vy: uy * CONST.TORNADO_SPEED,
-        r: CONST.TORNADO_R * (doubled ? 1.2 : 1),
+        r: CONST.TORNADO_R,
         life: tDur,
         maxLife: tDur,
         spinPhase: 0,
       };
       emit(events, { type: 'vfx_tornado', x: sx, y: sy, r: state.tornado.r });
-      addLog(state, events, side, `🌪️ ${who}召唤【龙卷风过境】！狂暴旋风在台面游走 ${tDur.toFixed(1)} 秒卷飞群球！`);
+      addLog(state, events, side, `🌪️ ${who}召唤【龙卷风过境】！狂暴大龙卷游走 ${tDur.toFixed(1)} 秒卷起群球并在散场瞬间猛烈甩飞！`);
       startSpecialSim(state, events, 'tornado_sweep', fromLottery);
       break;
     }
@@ -1454,13 +1407,12 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
         const len = Math.hypot(payload.dirX, payload.dirY) || 1;
         const ux = payload.dirX / len;
         const uy = payload.dirY / len;
-        const cSp = CONST.CANNON_SPEED * (doubled ? 1.3 : 1);
+        const cSp = CONST.CANNON_SPEED;
         targetBall.vx = ux * cSp;
         targetBall.vy = uy * cSp;
         clearCueSpin(targetBall);
         clampBallSpeed(targetBall);
         state.cannonBallId = targetBall.id;
-        if (doubled) drawCard(state, events, side, '【买一送一·加农炮】');
         emit(events, { type: 'vfx_cannon', x: targetBall.x, y: targetBall.y, ux, uy });
         addLog(
           state,
@@ -1477,7 +1429,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
       const ids = Array.isArray(payload.ballIds) ? payload.ballIds : [];
       if (!state.frozenBalls) state.frozenBalls = [];
       let count = 0;
-      const fTurns = doubled ? 2 : 1;
+      const fTurns = 1;
       for (const bid of ids) {
         const ball = state.balls.find(b => b.id === bid && !b.pocketed);
         if (!ball || isFrozenBall(state, ball)) continue;
@@ -1502,12 +1454,12 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'double_cast': {
       state.doubleCastActive = true;
       emit(events, { type: 'vfx_double_cast', side });
-      addLog(state, events, side, `🪞 ${who}发动【买一送一】：本回合下一张技能牌效果将触发双倍狂暴！`);
+      addLog(state, events, side, `🪞 ${who}发动【买一送一】：本回合打出的下一张手牌生效后，将送出 1 张 0 费临时复制品！`);
       break;
     }
 
     case 'egg_enemy': {
-      const turns = CONST.EGG_TURNS + (doubled ? 2 : 0);
+      const turns = CONST.EGG_TURNS;
       state.eggDebuff = { targetSide: opp, caster: side, turnsLeft: turns };
       for (const b of state.balls) {
         if (!b.pocketed && b.type === 'object' && getBallOwner(state, b) === opp) {
@@ -1541,7 +1493,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
           state.tethers.shift();
         }
         const restLen = Math.max(46, Math.hypot(bB.x - bA.x, bB.y - bA.y) * 0.92);
-        const rounds = CONST.TETHER_ROUNDS * (doubled ? 2 : 1);
+        const rounds = CONST.TETHER_ROUNDS;
         state.tethers.push({
           id: state.nextEffectId++,
           ballIdA: bA.id,
@@ -1564,13 +1516,6 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'powder_keg': {
       const ids = Array.isArray(payload.ballIds) ? [...payload.ballIds] : [];
       if (!state.powderKegs) state.powderKegs = [];
-      if (doubled) {
-        drawCard(state, events, side, '【买一送一·火药桶】');
-        const extra = state.balls.find(
-          b => !b.pocketed && b.type === 'object' && !ids.includes(b.id) && !isPowderKegBall(state, b)
-        );
-        if (extra) ids.push(extra.id);
-      }
       let armed = 0;
       for (const bid of ids) {
         const ball = state.balls.find(b => b.id === bid && !b.pocketed && b.type === 'object');
@@ -1592,14 +1537,13 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
     case 'cue_gatling': {
       state.activeCueCard = 'cue_gatling';
-      state.activeCueDoubled = doubled;
       const cue = getCueBall(state);
       if (cue) emit(events, { type: 'vfx_ring', x: cue.x, y: cue.y, maxR: 62, color: '#f59e0b', sfx: 'inflate' });
       addLog(
         state,
         events,
         side,
-        `🔫 ${who}装填【加特林母球】：本杆出杆时沿瞄准线连射 ${doubled ? CONST.GATLING_BULLETS * 2 : CONST.GATLING_BULLETS} 发幽灵弹丸扫射开路！`
+        `🔫 ${who}装填【加特林母球】：本杆出杆时沿瞄准线连射 ${CONST.GATLING_BULLETS} 发幽灵弹丸扫射开路！`
       );
       break;
     }
@@ -1607,7 +1551,7 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
     case 'meteor_shower': {
       const b = getPlayBounds(state);
       const cue = getCueBall(state);
-      const total = doubled ? CONST.METEOR_COUNT + 2 : CONST.METEOR_COUNT;
+      const total = CONST.METEOR_COUNT;
       const strikes = [];
       const clampX = (x) => Math.max(b.left + 58, Math.min(b.right - 58, x));
       const clampY = (y) => Math.max(b.top + 52, Math.min(b.bottom - 52, y));
@@ -1675,10 +1619,26 @@ function applyCardEffect(state, events, side, cardId, payload = {}, opts = {}) {
 
 export function executeCard(state, events, side, handIndex, payload = {}) {
   const s = state.sides[side];
-  const cardId = s.hand[handIndex];
+  if (!Array.isArray(s.freeBonusCards)) s.freeBonusCards = [];
+
+  let isBonus = false;
+  let bonusIdx = -1;
+  let cardId = null;
+
+  if (Number.isInteger(handIndex) && handIndex >= 0 && handIndex < s.hand.length) {
+    cardId = s.hand[handIndex];
+  } else if (
+    Number.isInteger(handIndex) &&
+    handIndex >= s.hand.length &&
+    handIndex < s.hand.length + s.freeBonusCards.length
+  ) {
+    isBonus = true;
+    bonusIdx = handIndex - s.hand.length;
+    cardId = s.freeBonusCards[bonusIdx];
+  }
   if (!cardId) return { ok: false, error: '无效手牌索引' };
 
-  const blockReason = getCardPlayBlockReason(state, side, cardId);
+  const blockReason = getCardPlayBlockReason(state, side, cardId, { isBonus });
   if (blockReason) return { ok: false, error: blockReason };
 
   if (!validateCardPayload(state, side, cardId, payload)) {
@@ -1686,33 +1646,37 @@ export function executeCard(state, events, side, handIndex, payload = {}) {
   }
 
   const def = CARD_MAP[cardId];
-  const paidCost = getEffectiveCardCost(state, side, def);
+  const paidCost = getEffectiveCardCost(state, side, def, isBonus);
   const opp = getOpponent(side);
   const copiedDef = cardId === 'copy_homework' ? CARD_MAP[state.sides[opp]?.prevTurnLastCard] : null;
 
   s.mana -= paidCost;
-  s.hand.splice(handIndex, 1);
+  if (isBonus) {
+    s.freeBonusCards.splice(bonusIdx, 1);
+  } else {
+    s.hand.splice(handIndex, 1);
+  }
 
   const who = sideLabel(state, side);
   const isSecretCard = def.category === 'secret';
 
   // Announce card play event BEFORE secret counter check so players see what was played!
+  const bonusPrefix = isBonus ? '🪞' : '';
   const playEv = {
     type: 'card_played',
     side,
     cardId: isSecretCard ? null : cardId,
     isSecret: isSecretCard,
+    isBonus,
     cost: paidCost,
     title: isSecretCard
-      ? `🕵️ ${who}挂上一道【暗谋】`
+      ? `${bonusPrefix}🕵️ ${who}挂上一道【暗谋】`
       : copiedDef
-        ? `📋 ${who}抄作业【${copiedDef.name}】`
-        : `${def.icon} ${who}打出【${def.name}】`,
+        ? `${bonusPrefix}📋 ${who}抄作业【${copiedDef.name}】`
+        : `${bonusPrefix}${def.icon} ${who}打出【${def.name}】`,
     subtitle: isSecretCard
-      ? '消耗 2 费 · 隐藏生效'
-      : copiedDef
-        ? copiedDef.shortDesc
-        : def.shortDesc,
+      ? (isBonus ? '买一送一 0 费赠品 · 隐藏生效' : `消耗 ${paidCost} 费 · 隐藏生效`)
+      : `${isBonus ? '买一送一 0 费赠品 · ' : ''}${copiedDef ? copiedDef.shortDesc : def.shortDesc}`,
     color: side === 'p1' ? '#38bdf8' : '#fb7185',
   };
   emit(events, playEv);
@@ -1720,15 +1684,34 @@ export function executeCard(state, events, side, handIndex, payload = {}) {
   // Check opponent card-play secrets (截胡反制 -> 坐山观虎)
   const countered = checkCardPlaySecrets(state, events, side, def);
   if (countered) {
-    s.discard.push(cardId);
+    if (!isBonus) s.discard.push(cardId);
     return { ok: true, countered: true };
   }
 
-  if (!isSecretCard) {
+  if (!isSecretCard && !isBonus) {
     s.discard.push(cardId);
   }
 
-  const res = applyCardEffect(state, events, side, cardId, payload, { fromLottery: false });
+  // True Buy-One-Get-One: next real hand card played grants a 0-cost temporary copy for this turn!
+  // Bonus copies themselves never re-trigger BOGO, preventing infinite self-copy loops.
+  const triggerBogo = !isBonus && state.doubleCastActive;
+  if (triggerBogo) {
+    state.doubleCastActive = false;
+  }
+
+  const res = applyCardEffect(state, events, side, cardId, payload, { fromLottery: false, isBonus });
+
+  if (triggerBogo) {
+    s.freeBonusCards.push(cardId);
+    const labelName = isSecretCard ? '暗谋' : def.name;
+    emit(events, {
+      type: 'banner',
+      text: `🪞【买一送一】送出 1 张 0 费【${labelName}】！`,
+      color: '#f472b6',
+      sfx: 'coin',
+    });
+    addLog(state, events, side, `🪞 ${who}的【买一送一】生效，送出 1 张本回合 0 费临时【${labelName}】！`);
+  }
 
   // Track last played non-secret card for opponent's 【抄作业】 next turn
   if (!isSecretCard && cardId !== 'chaos_lottery') {
@@ -1864,7 +1847,7 @@ export function launchShot(state, events, side, payload) {
 
   // M5: Gatling Cue rapid-fire barrage queue (加特林母球)
   if (!isPhantomShot && state.activeCueCard === 'cue_gatling') {
-    const bulletCount = state.activeCueDoubled ? CONST.GATLING_BULLETS * 2 : CONST.GATLING_BULLETS;
+    const bulletCount = CONST.GATLING_BULLETS;
     state.gatlingQueue = {
       x: activeBody.x,
       y: activeBody.y,
@@ -2042,7 +2025,6 @@ export function finishSimulation(state, events) {
   }
 
   state.activeCueCard = null;
-  state.activeCueDoubled = false;
   state.superBounceTurn = false;
   syncBallRadii(state);
 
@@ -2248,8 +2230,8 @@ export function endCurrentTurn(state, events, side) {
   endS.turnCardDiscount = 0;
   endS.prevTurnLastCard = endS.currentTurnLastCard || null;
   endS.currentTurnLastCard = null;
+  endS.freeBonusCards = [];
   state.activeCueCard = null;
-  state.activeCueDoubled = false;
   state.doubleCastActive = false;
   state.pendingPhantomCues = [];
   state.activePhantomShooter = null;

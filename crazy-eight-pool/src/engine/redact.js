@@ -26,8 +26,10 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
       deckCount: s.deck.length,
       discardCount: s.discard.length,
       handCount: s.hand.length,
+      freeBonusCount: (s.freeBonusCards || []).length,
       remainingOwnCount: getRemainingOwnBalls(state, sideKey).length,
       hand: isSelf ? [...s.hand] : null,
+      freeBonusCards: isSelf ? [...(s.freeBonusCards || [])] : null,
       traps: s.traps.map((t) =>
         canSeeTraps
           ? { id: t.id, owner: t.owner, revealed: true }
@@ -113,7 +115,6 @@ export function redactStateForViewer(state, viewerSide, opts = {}) {
     playerNames: { ...state.playerNames },
 
     activeCueCard: state.activeCueCard,
-    activeCueDoubled: !!state.activeCueDoubled,
     doubleCastActive: !!state.doubleCastActive,
     blackHolePartyTurn: state.blackHolePartyTurn,
     iceTableTurnsLeft: state.iceTableTurnsLeft || 0,

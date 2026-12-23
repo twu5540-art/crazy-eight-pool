@@ -112,10 +112,9 @@ function triggerShovelImpactBlast(state, events, hitX, hitY, inUx, inUy, inSpeed
   const tracker = state.shotTracker;
   tracker.shovelTriggered = true;
 
-  const doubled = !!state.activeCueDoubled;
-  const reach = CONST.SHOVEL_FAN_REACH * (doubled ? 1.25 : 1);
-  const maxShatter = doubled ? 5 : CONST.SHOVEL_MAX_SHATTER;
-  const cosHalf = Math.cos(CONST.SHOVEL_FAN_HALF_ANGLE * (doubled ? 1.15 : 1));
+  const reach = CONST.SHOVEL_FAN_REACH;
+  const maxShatter = CONST.SHOVEL_MAX_SHATTER;
+  const cosHalf = Math.cos(CONST.SHOVEL_FAN_HALF_ANGLE);
   // Massively punchier knockback speed so remaining balls fly dramatically!
   const baseSpeed = Math.min(CONST.MAX_BALL_SPEED * 0.98, Math.max(29, inSpeed * 1.48));
   const actor = state.turn;
@@ -695,14 +694,58 @@ export function stepPhysicsTick(state, events) {
     }
   }
 
-  // Tornado lifetime
+  // Tornado lifetime + Finale Centrifugal Fling!
   if (state.tornado && state.tornado.active) {
-    state.tornado.life -= dtSec;
-    state.tornado.spinPhase = (state.tornado.spinPhase || 0) + dtSec * 14;
-    if (state.tornado.life <= 0) {
-      emit(events, { type: 'tornado_end', x: state.tornado.x, y: state.tornado.y });
-      addLog(state, events, 'sys', '🌪️ 【龙卷风过境】风暴消散！');
-      state.tornado.active = false;
+    const tn = state.tornado;
+    tn.life -= dtSec;
+    tn.spinPhase = (tn.spinPhase || 0) + dtSec * 16;
+    if (tn.life <= 0) {
+      let flungCount = 0;
+      for (const b of balls) {
+        if (b.pocketed || b.overpassRide || isFrozenBall(state, b)) continue;
+        const dx = b.x - tn.x;
+        const dy = b.y - tn.y;
+        const d = Math.hypot(dx, dy);
+        const flingReach = tn.r + b.r + 42;
+        if (d < flingReach) {
+          let outX;
+          let outY;
+          if (d > 1) {
+            outX = dx / d;
+            outY = dy / d;
+          } else {
+            const ang = state.rng.next() * Math.PI * 2;
+            outX = Math.cos(ang);
+            outY = Math.sin(ang);
+          }
+          // Swirl tangent matches the vortex rotation direction (swirlX = -uy = outY, swirlY = ux = -outX)
+          const tanX = outY;
+          const tanY = -outX;
+          let fx = outX * 0.62 + tanX * 0.78;
+          let fy = outY * 0.62 + tanY * 0.78;
+          const fl = Math.hypot(fx, fy) || 1;
+          fx /= fl;
+          fy /= fl;
+          const prox = 0.78 + (1 - d / flingReach) * 0.42;
+          const flingSp = CONST.TORNADO_FLING_SPEED * prox;
+          b.vx = b.vx * 0.25 + fx * flingSp;
+          b.vy = b.vy * 0.25 + fy * flingSp;
+          clearCueSpin(b);
+          clampBallSpeed(b);
+          flungCount++;
+        }
+      }
+      emit(events, { type: 'tornado_end', x: tn.x, y: tn.y, r: tn.r, flungCount });
+      emit(events, { type: 'vfx_shake', shake: flungCount > 0 ? 13 : 8, sfx: 'explosion' });
+      addLog(
+        state,
+        events,
+        'sys',
+        flungCount > 0
+          ? `🌪️ 【龙卷风过境】散场离心大甩尾！将风圈内 ${flungCount} 颗球猛烈甩飞四周！`
+          : '🌪️ 【龙卷风过境】风暴消散！'
+      );
+      tn.active = false;
     }
   }
 
@@ -1071,16 +1114,17 @@ export function stepPhysicsTick(state, events) {
         const dx = tn.x - b.x;
         const dy = tn.y - b.y;
         const d = Math.hypot(dx, dy);
-        const reach = tn.r + b.r + 18;
+        const reach = tn.r + b.r + 26;
         if (d > 1 && d < reach) {
           const ux = dx / d;
           const uy = dy / d;
-          const prox = 0.4 + (1 - d / reach) * 0.9;
-          // Tangential cyclone swirl + slight inward pull
+          const prox = 0.45 + (1 - d / reach) * 0.95;
+          // Tangential cyclone swirl + strong inward suction + forward vortex carry!
           const swirlX = -uy;
           const swirlY = ux;
-          b.vx += (swirlX * CONST.TORNADO_SWIRL_ACCEL + ux * CONST.TORNADO_PULL_ACCEL) * prox * subScale;
-          b.vy += (swirlY * CONST.TORNADO_SWIRL_ACCEL + uy * CONST.TORNADO_PULL_ACCEL) * prox * subScale;
+          const carry = d < tn.r * 0.95 ? 0.085 : 0.03;
+          b.vx += (swirlX * CONST.TORNADO_SWIRL_ACCEL + ux * CONST.TORNADO_PULL_ACCEL + tn.vx * carry) * prox * subScale;
+          b.vy += (swirlY * CONST.TORNADO_SWIRL_ACCEL + uy * CONST.TORNADO_PULL_ACCEL + tn.vy * carry) * prox * subScale;
           clampBallSpeed(b);
         }
       }
@@ -1904,7 +1948,7 @@ export function stepPhysicsTick(state, events) {
               const twinSp = Math.max(15, Math.min(CONST.MAX_BALL_SPEED * 0.86, inSpeed * 0.92));
               if (!state.phantomCues) state.phantomCues = [];
               const baseR = getEffectiveBaseBallRadius(state);
-              const offsets = state.activeCueDoubled ? [-0.78, -0.34, 0.34, 0.78] : [-0.56, 0.56];
+              const offsets = [-0.56, 0.56];
               for (const off of offsets) {
                 const ang = baseAng + off;
                 const px = Math.max(bounds.left + baseR + 4, Math.min(bounds.right - baseR - 4, impactX + Math.cos(ang) * 14));
@@ -1927,12 +1971,11 @@ export function stepPhysicsTick(state, events) {
             }
             if (shouldTriggerMagnet) {
               tracker.magnetTriggered = true;
-              const magScale = state.activeCueDoubled ? 1.35 : 1;
               tracker.magnetPulse = {
                 x: impactX,
                 y: impactY,
-                radius: CONST.MAGNET_PULSE_R * magScale,
-                timeLeft: CONST.MAGNET_PULSE_DURATION * (state.activeCueDoubled ? 1.4 : 1),
+                radius: CONST.MAGNET_PULSE_R,
+                timeLeft: CONST.MAGNET_PULSE_DURATION,
               };
               emit(events, { type: 'magnet_pulse', x: impactX, y: impactY, r: tracker.magnetPulse.radius });
               addLog(state, events, state.turn, '🧲 【爱的魔力吸】引爆强磁脉冲，周围目标球奔向近袋！');

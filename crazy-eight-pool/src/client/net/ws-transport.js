@@ -197,7 +197,6 @@ export function createWsTransport({
     stateView.gravityWell = patch.gravityWell;
     stateView.tableQuake = patch.tableQuake;
     stateView.activeCueCard = patch.activeCueCard;
-    stateView.activeCueDoubled = !!patch.activeCueDoubled;
     stateView.doubleCastActive = !!patch.doubleCastActive;
     stateView.blackHolePartyTurn = patch.blackHolePartyTurn;
     stateView.iceTableTurnsLeft = patch.iceTableTurnsLeft || 0;
